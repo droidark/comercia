@@ -153,14 +153,16 @@ Los datos voluminosos pueden almacenarse fuera del repositorio; este conservará
 
 ## Ruta de trabajo
 
-1. Cerrar especificaciones y casos de referencia para asignación y CVRPTW del MVP.
-2. Elegir instancias sintéticas reproducibles y, si se aprueba, casos anonimizados.
-3. Definir manifiesto, verificador y métricas comunes antes de comparar.
-4. Crear implementaciones equivalentes en Python, C++ y Rust y una referencia correcta para instancias pequeñas.
-5. Ejecutar campañas comparables, analizar perfiles y generar gráficas automáticamente.
-6. Optimizar cuellos de botella demostrados por perfiles y repetir corridas con nuevos commits.
-7. Incorporar problemas geométricos y topológicos conforme se definan preguntas de investigación.
+La primera actividad será fundamentar el motor y el benchmark logístico mediante fuentes técnicas/académicas y datasets documentados, revisando su pertinencia, licencia, estructura, restricciones y métricas posibles.
 
+1. Identificar literatura primaria sobre asignación, ruteo con ventanas de tiempo y evaluación de optimizadores logísticos; registrar qué problema formaliza cada fuente.
+2. Buscar datasets logísticos adecuados para prototipos/benchmarks y documentar procedencia, licencia, esquema, escala, restricciones y limitaciones. Separar datos sintéticos de datos reales.
+3. Cerrar especificaciones y casos de referencia para asignación y CVRPTW del MVP.
+4. Elegir instancias reproducibles; definir el manifiesto JSON canónico, el ID SHA-256, el verificador de factibilidad y métricas comunes.
+5. Crear implementaciones equivalentes en Python, C++ y Rust y una referencia correcta para instancias pequeñas.
+6. Ejecutar campañas comparables, analizar perfiles y generar gráficas automáticamente.
+7. Optimizar cuellos de botella demostrados por perfiles y repetir corridas con nuevos commits.
+8. Incorporar problemas geométricos y topológicos conforme se definan preguntas de investigación.
 ## Decisiones pendientes
 
 - Primera carga de asignación y CVRPTW, función objetivo y restricciones.
