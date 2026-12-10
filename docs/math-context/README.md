@@ -99,6 +99,28 @@ Cada corrida tendrá un identificador inmutable y registrará como mínimo:
 
 Los resultados publicados no se sobrescriben. Una corrección o rerun crea otro registro y, si corresponde, referencia el ID anterior como reemplazado. Así se reconstruye qué código produjo cada cifra.
 
+## Contrato de identidad, integridad y recuperación
+
+Cada corrida se representa con un manifiesto JSON versionado. Su ID se calcula sobre el contenido canónico del manifiesto:
+
+1. Construir el objeto de manifiesto con todos los campos de identidad y trazabilidad, excepto el campo derivado `run_id`.
+2. Canonicalizarlo según JSON Canonicalization Scheme (RFC 8785) y codificarlo como UTF-8, sin añadir salto de línea.
+3. Calcular SHA-256 de esos bytes. El identificador se expresa como `sha256:<64 caracteres hexadecimales en minúscula>`.
+
+El mismo manifiesto produce siempre el mismo ID. Si dos ejecuciones deben distinguirse aunque compartan código, datos y configuración, cada intento incluirá un `execution_id` UUID distinto antes de calcular el hash. El hash no se calculará sobre JSON con formato libre: el contrato fija la canonicalización para evitar diferencias por espacios, orden de claves o serialización numérica. No se incluye `run_id` en el propio contenido hasheado para evitar una definición circular.
+
+Campos mínimos del manifiesto:
+
+- `schema_version`, `execution_id`, `created_at_utc`, `parent_run_id` y, para una recuperación, `restores_run_id`.
+- Hash completo del commit Git del código (`code_commit`), versión del algoritmo y configuración.
+- SHA-256 del dataset de entrada, esquema/generador y semilla, más límites y tolerancias.
+- Entorno de ejecución, resultados, verificaciones y hashes SHA-256 de cada artefacto de salida.
+- El `run_id` derivado del hash del manifiesto canónico.
+
+El hash del manifiesto identifica esa corrida; el hash del commit identifica una revisión del código. Se conservan ambos: el ID SHA-256 no sustituye la historia Git. Antes de aceptar una corrida, el verificador vuelve a canonicalizar y hashear el manifiesto, valida el esquema y comprueba los hashes de datos y artefactos. Los manifiestos y resultados son append-only: una nueva medición o corrección crea otro ID y no sobrescribe el anterior.
+
+Para recuperar una versión previa, localizar el manifiesto por `run_id`, comprobar sus hashes y consultar el commit `code_commit`, la configuración y el dataset registrados. La recuperación crea una nueva operación que señala `restores_run_id`; no borra corridas posteriores ni reescribe la historia. El destino de recuperación debe poder reconstruirse con los artefactos conservados y permisos disponibles.
+
 ## Gráficas y reportes
 
 Generar gráficas reproducibles desde registros estructurados (CSV/JSON u otro formato documentado), conservando datos de origen, versión del generador y unidades. El reporte debe poder mostrar:
