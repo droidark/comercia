@@ -1,0 +1,2 @@
+# Raw benchmark datasets are downloaded on demand; keep them out of Git.
+data/raw/logistics/

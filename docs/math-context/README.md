@@ -8,6 +8,8 @@ Construir un motor matemático para evaluar, con problemas y criterios comunes, 
 
 Los resultados deben ser reproducibles, verificables, versionados y trazables. Cada ejecución conservará entradas, configuración, versiones, métricas y artefactos. Las gráficas se generarán desde esos datos, no a partir de cifras capturadas manualmente.
 
+La guía para descargar y registrar datasets logísticos está en [dataset-downloads.md](dataset-downloads.md); el script portable vive en `scripts/download-logistics-datasets.sh`.
+
 ## Alcance matemático y operativo
 
 Se distinguen dos modelos conectados, pero con objetivos y benchmarks diferentes:
