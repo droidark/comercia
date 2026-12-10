@@ -30,3 +30,4 @@ Cada issue se cataloga al inicio del título con su categoría, su versión y un
 - `NNN` es el número de serie del issue dentro de su categoría y versión: empieza en `000` y sube de uno en uno, sin reutilizar números.
 - Etiqueta de GitHub: `CATEGORIA-V.001` (por ejemplo `MATH_ENGINE-V.001`).
 - No se toma un issue sin catalogar: primero se le asigna su categoría, versión y serie.
+- Los issues se abren conforme se construye y conceptualiza el flujo de negocio, descrito en `docs/context-flujo-negocio/README.md`. No se abren por adelantado: cada issue sale de un paso del flujo y se enlaza en ese paso.
