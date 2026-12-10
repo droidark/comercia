@@ -1,0 +1,10 @@
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+.venv/
+backend/.pytest_cache/
+backend/*.egg-info/
+.coverage
+backend/**/__pycache__/
+*.pyc
+

@@ -4,6 +4,8 @@ El marco matemático y el plan de evaluación comparativa del motor están en [m
 
 El documento cubre el modelo de grafos y espacios funcionales, los problemas operativos del MVP, y el protocolo para comparar Python, C++ y Rust con verificaciones, métricas, trazabilidad, detección de cuellos de botella y gráficas reproducibles.
 
+El entorno ejecutable de depuración está en [`../graph-engine/`](../graph-engine/README.md). Incluye React/TypeScript, FastAPI, Uvicorn y pruebas unitarias, todavía con datos sintéticos y sin solver.
+
 Para el contexto del producto, decisiones y registro secuencial, consulta:
 
 - [Whitepaper](whitepaper.md)

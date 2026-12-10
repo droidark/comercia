@@ -1,0 +1,21 @@
+{
+  "name": "comercia-graph-engine",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["frontend"],
+  "scripts": {
+    "setup": "npm install && npm run setup:backend",
+    "setup:backend": "python -m pip install -e \"backend[dev]\"",
+    "dev": "concurrently -n api,front -c magenta,cyan \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "python -m uvicorn app.main:app --reload --app-dir backend --host 127.0.0.1 --port 8000",
+    "dev:frontend": "npm run dev --workspace frontend",
+    "test": "npm run test:frontend && npm run test:backend",
+    "test:frontend": "npm run test --workspace frontend",
+    "test:backend": "python -m pytest backend/tests",
+    "build": "npm run build --workspace frontend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
+
