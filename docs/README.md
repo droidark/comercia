@@ -141,3 +141,18 @@ La geometría diferencial discreta estudia operadores análogos a gradiente, div
 ## Referencias
 
 La bibliografía específica de teoría de grafos, topología y geometría diferencial discreta queda por integrar después de verificar los textos y artículos seleccionados para el proyecto. No se atribuyen aquí resultados a fuentes que aún no se han revisado.
+
+
+## Relación con el modelo operativo de ComercIA
+
+El whitepaper de este repositorio describe una red operativa de productores, compradores, transportistas y centros de acopio. Una representación posible es
+
+$$
+G_{\mathrm{op}}=(V_P\sqcup V_C\sqcup V_T\sqcup V_H, E_{\mathrm{feas}}, c),
+$$
+
+donde los conjuntos de vértices corresponden a esos participantes y hubs, las aristas representan asignaciones o tramos logísticos factibles y $c$ recoge costos o tiempos observados. El whitepaper plantea resolver primero asignación y ruteo con capacidad y ventanas de tiempo, y ampliar después a flujo de costo mínimo.
+
+Ese grafo operativo y el grafo geométrico de este README son modelos relacionados, pero distintos. Aquí cada vértice $v$ lleva asociado un espacio $\mathcal{E}_v$ para estudiar representaciones, distancias y agrupamiento. En el modelo operativo, los vértices representan actores o ubicaciones y las aristas tienen restricciones y costos logísticos.
+
+Una conexión posible es describir cada actor o región con características $x_v$ (por ejemplo, oferta, demanda o capacidad) y mapearlas a un espacio común para análisis. La distancia geométrica entre esas representaciones no reemplaza el costo de ruta: este debe calcularse con datos de red, tiempos, capacidad, ventanas y demás restricciones del problema logístico.
