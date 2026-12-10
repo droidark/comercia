@@ -7,4 +7,5 @@ El documento cubre el modelo de grafos y espacios funcionales, los problemas ope
 Para el contexto del producto, decisiones y registro secuencial, consulta:
 
 - [Whitepaper](whitepaper.md)
+- [Flujo de negocio](context-flujo-negocio/README.md)
 - [Registro de contexto](context/)
