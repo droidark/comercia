@@ -118,6 +118,32 @@ El valor de Shapley se usa mucho en la literatura de cooperación horizontal ent
 
 Mi recomendación: el piloto arranca con porcentajes fijos y precio piso, y calcula Shapley en paralelo solo para el análisis.
 
+## Mercado B2B y máquina de estados
+
+La formación de una operación se modelará como una **puja combinatoria restringida**, no como trading financiero ni especulación. Cada comprador puede publicar una oferta máxima (b_j), cada productor un precio piso (a_i), cada transportista una cotización logística (q_k), y ComercIA una comisión versionada (c). Una combinación elemental es económicamente viable cuando:
+
+```latex
+b_j \ge a_i + q_k + c
+```
+
+además de cumplir calidad, cantidad, capacidad, ubicación y ventanas de tiempo. Su excedente preliminar puede expresarse como:
+
+```latex
+S_{ijk}=b_j-(a_i+q_k+c).
+```
+
+El clearing no debe maximizar precio o comisión de forma aislada. Debe seleccionar el conjunto de combinaciones factibles que optimice el excedente total bajo las protecciones declaradas: precio piso del productor, precio máximo del comprador, remuneración mínima del transportista, capacidad, servicio y reglas de concentración. La función objetivo y sus pesos serán versionados y evaluados mediante simulaciones reproducibles antes de operar.
+
+La primera versión debe admitir pujas selladas por ronda, vencimiento explícito, reglas de desempate deterministas y explicación de la asignación. Una subasta continua puede estudiarse después, cuando existan liquidez y datos reales suficientes.
+
+La operación tendrá una máquina de estados auditable:
+
+`BORRADOR → ABIERTA → EN_PUJA → CLEARING → RESERVADA → CONFIRMADA → EN_TRÁNSITO → ENTREGADA → LIQUIDADA`
+
+También podrá terminar en `EXPIRADA`, `CANCELADA` o `EN_DISPUTA`. Cada transición conservará actor, comando o evento, fecha UTC, versión de reglas, correlación e identificador idempotente. Una transición inválida no cambia el estado; la recuperación crea un nuevo evento y no reescribe el historial.
+
+El comprador, productor y transportista son los actores económicos principales. ComercIA es el coordinador del mercado y cobra por el servicio; cooperativas, centros de acopio, beneficios, tostadores y proveedores de pago pueden agregarse como actores de servicio. El diseño detallado se sigue en el [issue #10](https://github.com/droidark/comercia/issues/10).
+
 ## Macros y micros
 
 "Macros y micros" se refiere al **alcance geográfico de la transacción**: desde una venta local en la misma ciudad hasta una que cruza varios estados. Las dos escalas conviven en la misma red, y el optimizador decide pedido por pedido cuál conviene.
