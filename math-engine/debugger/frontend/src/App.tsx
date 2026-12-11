@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import {
   Activity, AlertTriangle, ArrowDownToLine, Braces, ChartNoAxesCombined,
@@ -9,6 +9,7 @@ import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import GraphCanvas from './components/GraphCanvas';
+import { createDebugRun, getHealth } from './api';
 import {
   clusterColors, clusterSummary, convergence, formatCurrency, initialEdges,
   initialNodes, initialTrace, mathObjects, objectiveBreakdown,
@@ -25,6 +26,7 @@ const navItems: Array<{ id: TabId; label: string; icon: typeof Activity }> = [
   { id: 'objects', label: 'Objetos matemáticos', icon: Sigma },
   { id: 'datasets', label: 'Datasets', icon: Database },
 ];
+const clusterEntries = Object.entries(clusterColors) as Array<[ClusterId, string]>;
 
 function MetricCard({ label, symbol, value, hint, accent }: { label: string; symbol: string; value: string; hint: string; accent?: string }) {
   return <article className="metric-card"><div className="metric-label">{label}<span>{symbol}</span></div><div className="metric-value" style={accent ? { color: accent } : undefined}>{value}</div><div className="metric-hint">{hint}</div></article>;
@@ -42,25 +44,39 @@ function App() {
   const [trace, setTrace] = useState<TraceEvent[]>(initialTrace);
   const [toast, setToast] = useState('');
   const [search, setSearch] = useState('');
+  const [apiOnline, setApiOnline] = useState(false);
+  const [lastObjective, setLastObjective] = useState<number | null>(null);
 
   const density = useMemo(() => (edges.length / (nodes.length * (nodes.length - 1))).toFixed(3), [edges.length, nodes.length]);
-  const totalObjective = runCount ? 18106 : 18420;
+  const totalObjective = lastObjective ?? 18420;
+
+  useEffect(() => {
+    getHealth().then(() => setApiOnline(true)).catch(() => setApiOnline(false));
+  }, []);
 
   const notify = (message: string) => {
     setToast(message);
     window.setTimeout(() => setToast(''), 2600);
   };
 
-  const runExperiment = () => {
+  const runExperiment = async () => {
     if (running) return;
     setRunning(true);
-    notify('Ejecución simulada localmente; el motor no está conectado.');
-    window.setTimeout(() => {
+    try {
+      const result = await createDebugRun();
+      setApiOnline(true);
+      setLastObjective(result.objective_mxn);
       setRunning(false);
       setRunCount((count) => count + 1);
-      setTrace((current) => [{ time: '00:03.1', level: 'info', title: 'Corrida demo terminada', detail: 'J mock = $18,106 · solución ilustrativa' }, ...current].slice(0, 5));
-      notify('Demo terminada · objetivo ilustrativo actualizado.');
-    }, 900);
+      const event: TraceEvent = { time: 'API', level: 'info', title: 'Corrida sintética recibida', detail: `${result.execution_id.slice(0, 8)} · sin solver · no verificada` };
+      setTrace((current) => [event, ...current].slice(0, 5));
+      notify(result.message);
+    } catch {
+      setApiOnline(false);
+      notify('No fue posible conectar con FastAPI en el puerto 8000.');
+    } finally {
+      setRunning(false);
+    }
   };
 
   const exportMock = () => {
@@ -86,7 +102,7 @@ function App() {
         </nav>
         <div className="nav-label session-label">SESIÓN ACTUAL</div>
         <button className="nav-item session-item" onClick={() => notify('EXP-042 · experimento de demostración')}><Activity size={17} /><span>Experimento EXP-042</span><span className="session-dot" /></button>
-        <div className="sidebar-bottom"><div className="engine-state"><span className="state-dot" /> Motor desconectado</div><span>Datos mock · esquema mock/v1</span></div>
+        <div className="sidebar-bottom"><div className="engine-state"><span className="state-dot" /> API {apiOnline ? 'conectada' : 'desconectada'}</div><span>Datos sintéticos · esquema debug/v1</span></div>
       </aside>
 
       <main className="main-area">
@@ -95,7 +111,7 @@ function App() {
         <div className="page-content">
           <section className="page-heading"><div><div className="eyebrow">DEPURACIÓN DEL MOTOR · EXP-042</div><h1>Explorador matemático</h1><p>Inspecciona el grafo, sus métricas, las restricciones y los objetos generados por cada experimento.</p></div><div className="heading-actions"><button className="button secondary" onClick={exportMock}><ArrowDownToLine size={15} /> Exportar snapshot</button><button className="button primary" onClick={runExperiment} disabled={running}><Play size={14} fill="currentColor" /> {running ? 'Ejecutando demo…' : 'Ejecutar demo'}</button></div></section>
 
-          <div className="mock-banner"><Sparkles size={16} /><span><b>Datos de demostración.</b> El frontend no está conectado al backend. Los valores y eventos son ilustrativos y no representan una corrida real.</span></div>
+          <div className="mock-banner"><Sparkles size={16} /><span><b>Datos de demostración.</b> FastAPI expone una ejecución sintética para probar el contrato frontend/backend. No invoca un solver ni representa un benchmark real.</span></div>
 
           {activeTab === 'overview' && <>
             <section className="metrics-grid" aria-label="Métricas del grafo">
@@ -110,7 +126,7 @@ function App() {
               <article className="panel graph-panel">
                 <div className="panel-heading"><div><h2>Grafo operativo</h2><p>Aristas = rutas candidatas · etiqueta = costo MXN de ejemplo</p></div><div className="graph-tools"><label className="select-wrap"><span className="sr-only">Modo de visualización</span><select value={mode} onChange={(event) => setMode(event.target.value as GraphMode)}><option value="cluster">Color por clúster</option><option value="demand">Tamaño por demanda</option><option value="route">Ruta seleccionada</option></select><ChevronDown size={13} /></label><button className="small-button" onClick={() => { setActiveCluster(null); setSelectedNode(null); notify('Vista completa restaurada.'); }}><RotateCcw size={13} /> Centrar</button></div></div>
                 <GraphCanvas nodes={nodes} edges={edges} activeCluster={activeCluster} mode={mode} onNodesChange={setNodes} onNodeSelect={setSelectedNode} />
-                <div className="graph-footer"><div className="legend">{Object.entries(clusterColors).map(([id, color]) => <button key={id} className={activeCluster === id ? 'legend-item chosen' : 'legend-item'} onClick={() => setActiveCluster(activeCluster === id ? null : id)}><i style={{ backgroundColor: color }} />{id}</button>)}<span className="legend-item depot-legend"><i />Depósito</span></div><span className="graph-hint">Arrastra nodos · clic para inspeccionar</span></div>
+                <div className="graph-footer"><div className="legend">{clusterEntries.map(([id, color]) => <button key={id} className={activeCluster === id ? 'legend-item chosen' : 'legend-item'} onClick={() => setActiveCluster(activeCluster === id ? null : id)}><i style={{ backgroundColor: color }} />{id}</button>)}<span className="legend-item depot-legend"><i />Depósito</span></div><span className="graph-hint">Arrastra nodos · clic para inspeccionar</span></div>
               </article>
 
               <div className="right-stack">
@@ -130,7 +146,7 @@ function App() {
             {selectedNode && <aside className="inspector"><div className="inspector-head"><div><span className="eyebrow">INSPECTOR DE NODO</span><h3>{selectedNode.data.label}</h3></div><button className="tiny-icon-button" onClick={() => setSelectedNode(null)} aria-label="Cerrar inspector">×</button></div><dl><div><dt>Tipo</dt><dd>{selectedNode.data.kind}</dd></div><div><dt>Clúster</dt><dd>{selectedNode.data.cluster ?? '—'}</dd></div><div><dt>Demanda mock</dt><dd>{selectedNode.data.demand}</dd></div><div><dt>Coordenada de canvas</dt><dd>({Math.round(selectedNode.position.x)}, {Math.round(selectedNode.position.y)})</dd></div></dl><p>Estos datos solo viven en estado local; no se persisten.</p></aside>}
           </>}
 
-          {activeTab === 'graph' && <section className="full-view-panel panel"><div className="panel-heading"><div><h2>Explorador de grafos</h2><p>Inspección topológica y geométrica de la instancia mock</p></div><div className="graph-tools"><select value={mode} onChange={(event) => setMode(event.target.value as GraphMode)}><option value="cluster">Color por clúster</option><option value="demand">Tamaño por demanda</option><option value="route">Ruta seleccionada</option></select><button className="small-button" onClick={() => setActiveCluster(null)}><RotateCcw size={13} /> Restablecer filtros</button></div></div><div className="explorer-summary"><span><b>|V|</b> {nodes.length}</span><span><b>|E|</b> {edges.length}</span><span><b>ρ</b> {density}</span><span><b>Tipo</b> dirigido y ponderado</span><span><b>Pesos</b> costo MXN mock</span></div><GraphCanvas nodes={nodes} edges={edges} activeCluster={activeCluster} mode={mode} onNodesChange={setNodes} onNodeSelect={setSelectedNode} /><div className="graph-footer"><div className="legend">{Object.entries(clusterColors).map(([id, color]) => <button key={id} className="legend-item" onClick={() => setActiveCluster(activeCluster === id ? null : id)}><i style={{ backgroundColor: color }} />{id}</button>)}</div><span className="graph-hint">Los pesos no representan costos reales.</span></div></section>}
+          {activeTab === 'graph' && <section className="full-view-panel panel"><div className="panel-heading"><div><h2>Explorador de grafos</h2><p>Inspección topológica y geométrica de la instancia mock</p></div><div className="graph-tools"><select value={mode} onChange={(event) => setMode(event.target.value as GraphMode)}><option value="cluster">Color por clúster</option><option value="demand">Tamaño por demanda</option><option value="route">Ruta seleccionada</option></select><button className="small-button" onClick={() => setActiveCluster(null)}><RotateCcw size={13} /> Restablecer filtros</button></div></div><div className="explorer-summary"><span><b>|V|</b> {nodes.length}</span><span><b>|E|</b> {edges.length}</span><span><b>ρ</b> {density}</span><span><b>Tipo</b> dirigido y ponderado</span><span><b>Pesos</b> costo MXN mock</span></div><GraphCanvas nodes={nodes} edges={edges} activeCluster={activeCluster} mode={mode} onNodesChange={setNodes} onNodeSelect={setSelectedNode} /><div className="graph-footer"><div className="legend">{clusterEntries.map(([id, color]) => <button key={id} className="legend-item" onClick={() => setActiveCluster(activeCluster === id ? null : id)}><i style={{ backgroundColor: color }} />{id}</button>)}</div><span className="graph-hint">Los pesos no representan costos reales.</span></div></section>}
 
           {activeTab === 'algorithms' && <section className="full-view-panel panel"><div className="panel-heading"><div><h2>Configuración del experimento</h2><p>Parámetros mock para inspeccionar el flujo que expondrá el backend</p></div><span className="tiny-tag">solo demo</span></div><div className="config-grid"><label>Problema<select defaultValue="cvrptw"><option value="cvrptw">CVRPTW · mock</option><option value="assignment">Asignación bipartita · mock</option><option value="cluster">Agrupamiento · mock</option></select></label><label>Algoritmo<select defaultValue="leiden"><option value="leiden">Leiden · mock</option><option value="louvain">Louvain · mock</option><option value="spectral">Espectral · mock</option></select></label><label>Semilla<input type="number" defaultValue={42} min={0} /></label><label>Tiempo límite<input type="number" defaultValue={30} min={1} /><small>segundos ilustrativos</small></label><label>Peso cliente<input type="number" defaultValue={0.35} step={0.05} /></label><label>Peso productor<input type="number" defaultValue={0.2} step={0.05} /></label><label>Peso transporte<input type="number" defaultValue={0.35} step={0.05} /></label><label>Peso comisión<input type="number" defaultValue={0.1} step={0.05} /></label></div><div className="mock-note"><AlertTriangle size={16} /> Estos controles no invocan un solver. Los pesos mostrados son de demostración y pueden no corresponder a una instancia validada.</div><button className="button primary" onClick={runExperiment} disabled={running}><Play size={14} /> {running ? 'Ejecutando demo…' : 'Ejecutar demo'}</button></section>}
 
@@ -138,7 +154,7 @@ function App() {
 
           {activeTab === 'datasets' && <section className="full-view-panel panel"><div className="panel-heading"><div><h2>Datasets y procedencia</h2><p>Los datasets de benchmark y los datos operativos deben conservarse separados</p></div><span className="demo-pill"><i /> SIN DATOS REALES</span></div><div className="dataset-table"><table><thead><tr><th>Fuente</th><th>Uso en el depurador</th><th>Geometría</th><th>Estado</th><th>Procedencia</th></tr></thead><tbody><tr><td><b>Mock EXP-042</b><small>dataset local generado en código</small></td><td>Demostrar interacción de la UI</td><td>Coordenadas de canvas artificiales</td><td><span className="status-chip">Activo</span></td><td>Sin datos externos</td></tr><tr><td><b>Solomon / C101</b><small>VRPTW benchmark</small></td><td>Pruebas reproducibles de ruteo</td><td>X/Y planos; no son latitud/longitud</td><td><span className="status-chip pending">Pendiente de integración</span></td><td>Benchmark público</td></tr><tr><td><b>Li &amp; Lim PDPTW</b><small>pickup and delivery</small></td><td>Instancias de recolección y entrega</td><td>Coordenadas de benchmark</td><td><span className="status-chip pending">Pendiente de integración</span></td><td>Benchmark público</td></tr><tr><td><b>OpenStreetMap</b><small>red vial</small></td><td>Construcción de red y distancias de camino</td><td>Geografía vial</td><td><span className="status-chip pending">Pendiente de integración</span></td><td>ODbL · revisar atribución</td></tr><tr><td><b>Datos operativos</b><small>piloto de ComercIA</small></td><td>Experimentos autorizados y anonimizados</td><td>Depende de fuente y consentimiento</td><td><span className="status-chip pending">No conectado</span></td><td>No se cargan en este mock</td></tr></tbody></table></div><div className="mock-note"><Database size={16} /> No se incluyeron pedidos, ubicaciones ni métricas reales. La interfaz únicamente muestra datos sintéticos para desarrollo.</div></section>}
 
-          <footer className="page-footer"><span><Braces size={13} /> UI-only · React + TypeScript · API: desconectada</span><span>EXP-042 · datos ficticios</span></footer>
+          <footer className="page-footer"><span><Braces size={13} /> React + TypeScript · FastAPI: {apiOnline ? 'conectada' : 'desconectada'}</span><span>EXP-042 · datos sintéticos</span></footer>
         </div>
       </main>
       {toast && <div className="toast" role="status">{toast}</div>}

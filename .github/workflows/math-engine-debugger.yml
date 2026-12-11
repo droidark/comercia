@@ -1,0 +1,36 @@
+name: Math Engine Debugger
+
+on:
+  pull_request:
+    paths:
+      - "math-engine/debugger/**"
+      - ".github/workflows/math-engine-debugger.yml"
+  push:
+    branches: [main]
+    paths:
+      - "math-engine/debugger/**"
+      - ".github/workflows/math-engine-debugger.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: math-engine/debugger
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: math-engine/debugger/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: math-engine/debugger/backend/pyproject.toml
+      - run: npm ci
+      - run: python -m pip install -e "backend[dev]"
+      - run: npm test
+      - run: npm run build
+

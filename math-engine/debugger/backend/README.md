@@ -1,6 +1,11 @@
 # Backend del depurador
 
-API que conecta el frontend de depuración con el motor (`core/`). Todavía no tiene código.
+API FastAPI que conecta el frontend de depuración con el motor (`../../core/`). Llegó con el PR #7, que la propuso en `graph-engine/backend/`; se reubicó aquí por la decisión de la entrada 0014.
+
+## Estado
+
+- `GET /api/v1/health`, `GET /api/v1/graph` y `POST /api/v1/runs` responden con datos sintéticos (`data_mode: synthetic`, `verified: false`).
+- Pruebas en `tests/` con pytest. Instalación y comandos: [`../README.md`](../README.md).
 
 ## Alcance previsto
 
@@ -9,7 +14,3 @@ API que conecta el frontend de depuración con el motor (`core/`). Todavía no t
 - Consultar corridas anteriores por su ID `sha256:` (ver issue #2 y `contracts/`).
 
 Mientras el motor no exista, cada respuesta debe marcarse como sintética y no verificada.
-
-## Relación con el PR #7
-
-El PR #7 propone una API FastAPI con pruebas en `graph-engine/backend/`. Por decisión del usuario (entrada 0014), ese código se reubica en esta carpeta.
