@@ -1,5 +1,5 @@
 {
-  "name": "comercia-graph-engine",
+  "name": "comercia-math-engine-debugger",
   "private": true,
   "version": "0.1.0",
   "workspaces": ["frontend"],

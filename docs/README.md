@@ -1,10 +1,10 @@
 # Documentación matemática
 
-El marco matemático y el plan de evaluación comparativa del motor están en [math-context/README.md](math-context/README.md).
+El marco matemático y el plan de evaluación comparativa del motor están en [math-context/README.md](math-context/README.md). El código del motor y su depurador están en [`math-engine/`](../math-engine/README.md).
 
 El documento cubre el modelo de grafos y espacios funcionales, los problemas operativos del MVP, y el protocolo para comparar Python, C++ y Rust con verificaciones, métricas, trazabilidad, detección de cuellos de botella y gráficas reproducibles.
 
-El entorno ejecutable de depuración está en [`../graph-engine/`](../graph-engine/README.md). Incluye React/TypeScript, FastAPI, Uvicorn y pruebas unitarias, todavía con datos sintéticos y sin solver.
+El entorno ejecutable de depuración (React/TypeScript, FastAPI, Uvicorn y pruebas unitarias, todavía con datos sintéticos y sin solver) está en [`math-engine/debugger/`](../math-engine/debugger/README.md).
 
 Para el contexto del producto, decisiones y registro secuencial, consulta:
 

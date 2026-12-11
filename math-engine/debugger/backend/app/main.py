@@ -33,7 +33,7 @@ app.add_middleware(
 
 @app.get("/api/v1/health")
 async def health() -> dict[str, str]:
-    return {"status": "ok", "service": "graph-engine-debugger", "version": app.version}
+    return {"status": "ok", "service": "math-engine-debugger", "version": app.version}
 
 
 @app.get("/api/v1/graph")

@@ -3,9 +3,9 @@ requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [project]
-name = "comercia-graph-engine-debugger"
+name = "comercia-math-engine-debugger-api"
 version = "0.1.0"
-description = "API de depuración del motor de grafos de ComercIA"
+description = "API de depuración del motor matemático de ComercIA"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115,<1",

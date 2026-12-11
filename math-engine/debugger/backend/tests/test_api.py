@@ -19,7 +19,7 @@ def test_health() -> None:
     assert response.status_code == 200
     assert response.json() == {
         "status": "ok",
-        "service": "graph-engine-debugger",
+        "service": "math-engine-debugger",
         "version": "0.1.0",
     }
 

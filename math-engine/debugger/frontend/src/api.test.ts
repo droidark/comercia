@@ -7,7 +7,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('Graph Engine API client', () => {
   it('reads backend health', async () => {
-    const payload = { status: 'ok', service: 'graph-engine-debugger', version: '0.1.0' } as const;
+    const payload = { status: 'ok', service: 'math-engine-debugger', version: '0.1.0' } as const;
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), { status: 200 })));
 
     await expect(getHealth()).resolves.toEqual(payload);

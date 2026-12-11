@@ -1,7 +1,11 @@
-# ComercIA · Graph Engine Debugger
+# ComercIA · Depurador del motor matemático
 
-Entorno ejecutable para desarrollar y depurar el futuro motor de grafos. Reúne el frontend React/TypeScript del PR #6, una API FastAPI y pruebas unitarias. La API actual produce únicamente respuestas sintéticas para validar la integración; todavía no ejecuta algoritmos de optimización ni publica resultados de benchmark.
+Herramienta para inspeccionar el motor mientras se desarrolla: ver el grafo, las corridas, las métricas y las trazas. Reúne el frontend React/TypeScript del PR #6, una API FastAPI y pruebas unitarias (PR #7). La API actual produce únicamente respuestas sintéticas para validar la integración; todavía no ejecuta algoritmos de optimización ni publica resultados de benchmark.
 
+- [`frontend/`](frontend/README.md): interfaz React + TypeScript.
+- [`backend/`](backend/README.md): API FastAPI que servirá las corridas del motor (`../core/`) al frontend.
+
+El frontend solo habla con el backend, y el backend solo con `core/` y los formatos de `contracts/`.
 ## Requisitos
 
 - Node.js 22 o posterior y npm.
@@ -9,7 +13,7 @@ Entorno ejecutable para desarrollar y depurar el futuro motor de grafos. Reúne 
 
 ## Instalación
 
-Desde `graph-engine/`, crea y activa un entorno virtual de Python.
+Desde `math-engine/debugger/`, crea y activa un entorno virtual de Python.
 
 Linux o macOS:
 

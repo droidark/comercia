@@ -12,7 +12,7 @@ Frontend para inspeccionar el motor matemático de ComercIA. La aplicación usa 
 
 ## Ejecución local
 
-Ejecuta la instalación y los comandos desde `graph-engine/`; consulta el [README principal](../README.md).
+Ejecuta la instalación y los comandos desde `math-engine/debugger/`; consulta el [README principal](../README.md).
 
 Para generar los archivos estáticos:
 
