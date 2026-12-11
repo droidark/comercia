@@ -136,18 +136,22 @@ Guardar SVG y/o PNG junto a los datos que los generan. Las gráficas identifican
 
 ## Organización propuesta
 
-La estructura siguiente es una guía para las etapas futuras; no implica que el motor o scripts ya estén implementados:
+El código del motor vive en [`math-engine/`](../../math-engine/README.md) (entrada 0014); este documento conserva el marco matemático y el protocolo. La estructura es una guía para las etapas futuras; no implica que el motor o los scripts ya estén implementados:
 
-    docs/math-context/
-    ├── README.md                  # alcance, formulación y contrato de benchmark
-    ├── benchmarks/
-    │   ├── specifications/        # problemas, datos, métricas y aceptación
-    │   ├── runs/                  # manifiestos inmutables de ejecuciones
-    │   └── plots/                 # gráficas y reportes comparativos
-    └── engine/
-        ├── python/
-        ├── cpp/
-        └── rust/
+    math-engine/
+    ├── debugger/
+    │   ├── frontend/          # interfaz de depuración (React + TypeScript, mock)
+    │   └── backend/           # API entre el depurador y el motor
+    ├── core/
+    │   ├── python/
+    │   ├── cpp/
+    │   └── rust/
+    ├── contracts/             # esquemas JSON y contrato SHA-256 de corridas
+    ├── datasets/              # manifiestos, procedencia y licencias
+    └── benchmarks/
+        ├── specifications/    # problemas, datos, métricas y aceptación
+        ├── runs/              # manifiestos inmutables de ejecuciones
+        └── plots/             # gráficas y reportes comparativos
 
 Los datos voluminosos pueden almacenarse fuera del repositorio; este conservará manifiestos, hashes, configuración y enlaces durables. No incluir datos sensibles del piloto sin autorización y revisión.
 
