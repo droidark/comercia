@@ -54,3 +54,15 @@ Cada issue se cataloga al inicio del título con su categoría, su versión y un
 - Etiqueta de GitHub: `CATEGORIA-V.001` (por ejemplo `MATH_ENGINE-V.001`).
 - No se toma un issue sin catalogar: primero se le asigna su categoría, versión y serie.
 - Los issues se abren conforme se construye y conceptualiza el flujo de negocio, descrito en `docs/context-flujo-negocio/README.md`. No se abren por adelantado: cada issue sale de un paso del flujo y se enlaza en ese paso.
+
+## Red privada Axis–ComercIA
+
+La investigación y futura implementación de conectividad privada entre Axis y ComercIA se rige por `docs/network/axis-comercia-vpn.md`.
+
+- GitHub y el timeline del PR siguen siendo el plano oficial de control y auditoría. La VPN es un plano de datos; no sustituye los eventos trazables.
+- No se abre una red plana. Kafka, MongoDB, Redis y frontends requieren identidad de carga, cifrado de aplicación y permisos mínimos independientes de la VPN.
+- Las seis palabras sirven únicamente para enrolamiento de un solo uso. Su SHA-256 es un identificador/verificador protegido, no una clave de sesión, una clave privada ni un certificado.
+- Después del enrolamiento se emite una identidad mTLS de corta duración; la frase se revoca y no se guarda en repositorio, comentarios, logs ni telemetría.
+- No se despliega infraestructura ni se conectan datos reales hasta aprobar modelo de amenazas, ACL, revocación, rotación, pruebas negativas y rollback.
+- No se declara una tecnología VPN ganadora sin benchmark reproducible.
+
