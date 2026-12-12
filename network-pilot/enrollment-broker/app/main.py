@@ -14,6 +14,7 @@ import json
 import os
 import secrets
 import sqlite3
+import stat
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,10 @@ from fastapi import Depends, FastAPI, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 SCHEME = "axis-comercia-enrollment/v1"
+# v2 (decisión del usuario, 0026): seis valores propios en un archivo numerado
+# 1:…6:, importados en local por el admin (app.admin); NFKC sin minúsculas.
+SCHEME_V2 = "axis-comercia-enrollment/v2"
+SCHEMES = (SCHEME, SCHEME_V2)
 GENERATOR = "axis-comercia-words/v1"
 ARGON2 = {"time_cost": 3, "memory_kib": 65536, "parallelism": 4}
 MAX_ATTEMPTS = 3
@@ -73,9 +78,9 @@ def normalize_phrase(words: list[str] | tuple[str, ...]) -> str:
     return phrase
 
 
-def derive_verifier(phrase: str, salt: bytes) -> bytes:
+def derive_verifier(phrase: str, salt: bytes, scheme: str = SCHEME) -> bytes:
     return hash_secret_raw(
-        secret=f"{SCHEME}|{phrase}".encode(),
+        secret=f"{scheme}|{phrase}".encode(),
         salt=salt,
         time_cost=ARGON2["time_cost"],
         memory_cost=ARGON2["memory_kib"],
@@ -98,13 +103,39 @@ class Settings:
     def from_env(cls) -> "Settings":
         try:
             key = base64.urlsafe_b64decode(os.environ["AXIS_BROKER_MASTER_KEY"] + "===")
-            tokens = json.loads(os.environ["AXIS_SERVICE_TOKENS_JSON"])
+            tokens = _load_tokens()
             admin = os.environ["AXIS_BROKER_ADMIN_TOKEN"]
         except (KeyError, ValueError, json.JSONDecodeError) as exc:
             raise RuntimeError("faltan secretos obligatorios del broker") from exc
         if len(key) != 32 or len(admin) < 32:
             raise RuntimeError("master key o admin token inválido")
         return cls(Path(os.getenv("AXIS_BROKER_DB", "axis-enrollment.sqlite3")), key, admin, tokens)
+
+
+def _load_tokens() -> dict:
+    """Service tokens desde AXIS_SERVICE_TOKENS_FILE (archivo 0600, preferido) o
+    AXIS_SERVICE_TOKENS_JSON. Forma: {ref: {auth_client_id, auth_client_secret, policy}}."""
+    path = os.getenv("AXIS_SERVICE_TOKENS_FILE")
+    if path:
+        if os.name == "posix" and stat.S_IMODE(os.stat(path).st_mode) & 0o077:
+            raise RuntimeError("AXIS_SERVICE_TOKENS_FILE debe ser 0600")
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(os.environ["AXIS_SERVICE_TOKENS_JSON"])
+
+
+def check_policy(token_ref: str, policy: dict | None) -> None:
+    """La política Service Auth debe seleccionar exactamente ese token; si no, BLOCKED."""
+    reason = None
+    if not policy:
+        reason = "sin política Service Auth"
+    elif policy.get("decision") != "non_identity":
+        reason = "la política no es Service Auth (decision=non_identity)"
+    elif any(rule.get("any_valid_service_token") is not None for rule in policy.get("include") or []):
+        reason = "la política acepta cualquier service token"
+    elif (policy.get("include") or []) != [{"service_token": token_ref}]:
+        reason = "la política no está ligada solo a ese token"
+    if reason:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, f"BLOCKED: {reason}")
 
 
 class CreateEnrollment(BaseModel):
@@ -121,7 +152,7 @@ class ChallengeRequest(BaseModel):
     @field_validator("scheme")
     @classmethod
     def valid_scheme(cls, value: str) -> str:
-        if value != SCHEME:
+        if value not in SCHEMES:
             raise ValueError("scheme no soportado")
         return value
 
@@ -163,7 +194,8 @@ class BrokerStore:
                     role TEXT NOT NULL,
                     service_token_ref TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
-                    consumed_at TEXT
+                    consumed_at TEXT,
+                    scheme TEXT NOT NULL DEFAULT 'axis-comercia-enrollment/v1'
                 );
                 CREATE TABLE IF NOT EXISTS challenges (
                     challenge_id TEXT PRIMARY KEY,
@@ -182,11 +214,14 @@ class BrokerStore:
     def _decrypt(self, enrollment_id: str, payload: bytes) -> bytes:
         return self._aes.decrypt(payload[:12], payload[12:], enrollment_id.encode())
 
-    def create(self, request: CreateEnrollment) -> dict[str, Any]:
+    def create(self, request: CreateEnrollment, imported_phrase: str | None = None) -> dict[str, Any]:
+        """v1: genera las palabras y las devuelve una vez. v2: `imported_phrase`, ya
+        normalizada por app.admin en local; no se devuelve."""
         if request.service_token_ref not in self.settings.service_tokens:
             raise HTTPException(status.HTTP_409_CONFLICT, "service token no aprovisionado")
-        words = generate_words()
-        phrase = normalize_phrase(words)
+        scheme = SCHEME_V2 if imported_phrase is not None else SCHEME
+        words = generate_words() if imported_phrase is None else ()
+        phrase = normalize_phrase(words) if imported_phrase is None else imported_phrase
         salt = secrets.token_bytes(16)
         now = _utcnow()
         expires = now + timedelta(seconds=self.settings.enrollment_ttl_seconds)
@@ -197,42 +232,48 @@ class BrokerStore:
             "node_id": request.node_id,
             "request_nonce": secrets.token_hex(16),
             "role": request.role,
-            "schema": SCHEME,
+            "schema": scheme,
             "service_token_ref": request.service_token_ref,
         }
         digest = hashlib.sha256(_canonical(public)).hexdigest()
         enrollment_id = f"enr-{digest[:24]}"
-        verifier = derive_verifier(phrase, salt)
+        verifier = derive_verifier(phrase, salt, scheme)
+        del phrase
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO enrollments VALUES (?, ?, ?, ?, ?, 'CREATED', 0, ?, ?, ?, ?, NULL)",
+                "INSERT INTO enrollments VALUES (?, ?, ?, ?, ?, 'CREATED', 0, ?, ?, ?, ?, NULL, ?)",
                 (enrollment_id, digest, _canonical(public).decode(), self._encrypt(enrollment_id, verifier),
-                 salt, request.node_id, request.role, request.service_token_ref, _iso(expires)),
+                 salt, request.node_id, request.role, request.service_token_ref, _iso(expires), scheme),
             )
-        return {
-            "schema": SCHEME,
+        out = {
+            "schema": scheme,
             "enrollment_id": enrollment_id,
             "contract_sha256": digest,
             "expires_at": _iso(expires),
-            "bootstrap_words": list(words),
         }
+        if imported_phrase is None:
+            out["bootstrap_words"] = list(words)
+        return out
 
     @staticmethod
     def _expired(value: str) -> bool:
         return datetime.fromisoformat(value.replace("Z", "+00:00")) <= _utcnow()
 
-    def challenge(self, enrollment_id: str) -> dict[str, Any]:
+    def challenge(self, enrollment_id: str, scheme: str = SCHEME) -> dict[str, Any]:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM enrollments WHERE enrollment_id=?", (enrollment_id,)).fetchone()
             if row is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "solicitud no encontrada")
             if self._expired(row["expires_at"]):
-                conn.execute("UPDATE enrollments SET state='EXPIRED' WHERE enrollment_id=?", (enrollment_id,))
+                conn.execute("UPDATE enrollments SET state='EXPIRED', verifier_cipher=x'' WHERE enrollment_id=?",
+                             (enrollment_id,))
                 conn.commit()
                 raise HTTPException(status.HTTP_410_GONE, "solicitud expirada")
             if row["state"] not in ("CREATED", "CHALLENGED"):
                 raise HTTPException(status.HTTP_409_CONFLICT, "solicitud no disponible")
+            if scheme != row["scheme"]:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "el esquema no coincide con la solicitud")
             challenge_id = "chl-" + secrets.token_hex(16)
             nonce = secrets.token_bytes(32)
             expires = _utcnow() + timedelta(seconds=self.settings.challenge_ttl_seconds)
@@ -241,7 +282,8 @@ class BrokerStore:
                          (challenge_id, enrollment_id, nonce, _iso(expires)))
             conn.execute("UPDATE enrollments SET state='CHALLENGED' WHERE enrollment_id=?", (enrollment_id,))
             conn.commit()
-        return {"challenge_id": challenge_id, "salt": _b64(row["salt"]), "nonce": _b64(nonce), "argon2id": ARGON2}
+        return {"challenge_id": challenge_id, "scheme": row["scheme"], "salt": _b64(row["salt"]),
+                "nonce": _b64(nonce), "argon2id": ARGON2}
 
     def redeem(self, enrollment_id: str, request: RedeemRequest) -> dict[str, str]:
         with self._connect() as conn:
@@ -253,24 +295,33 @@ class BrokerStore:
             ).fetchone()
             if row is None or challenge is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "solicitud o reto no encontrado")
+            if row["state"] == "CHALLENGED" and self._expired(row["expires_at"]):
+                conn.execute("UPDATE enrollments SET state='EXPIRED', verifier_cipher=x'' WHERE enrollment_id=?",
+                             (enrollment_id,))
+                conn.commit()
+                raise HTTPException(status.HTTP_410_GONE, "solicitud expirada")
             if row["state"] != "CHALLENGED" or challenge["used"] or self._expired(challenge["expires_at"]):
                 raise HTTPException(status.HTTP_409_CONFLICT, "reto no disponible")
+            # Cada reto vale un solo intento, acierte o no: el siguiente pide un reto nuevo.
+            conn.execute("UPDATE challenges SET used=1 WHERE challenge_id=?", (request.challenge_id,))
             verifier = self._decrypt(enrollment_id, row["verifier_cipher"])
-            message = f"{SCHEME}|proof|{enrollment_id}|".encode() + challenge["nonce"]
+            message = f"{row['scheme']}|proof|{enrollment_id}|".encode() + challenge["nonce"]
             expected = hmac.new(verifier, message, hashlib.sha256).hexdigest()
             if not hmac.compare_digest(expected, request.proof):
                 attempts = row["attempts"] + 1
-                new_state = "REVOKED" if attempts >= MAX_ATTEMPTS else "CHALLENGED"
-                conn.execute("UPDATE enrollments SET attempts=?, state=? WHERE enrollment_id=?",
-                             (attempts, new_state, enrollment_id))
+                revoked = attempts >= MAX_ATTEMPTS
+                conn.execute("UPDATE enrollments SET attempts=?, state=?, verifier_cipher=CASE WHEN ? THEN x'' "
+                             "ELSE verifier_cipher END WHERE enrollment_id=?",
+                             (attempts, "REVOKED" if revoked else "CHALLENGED", revoked, enrollment_id))
                 conn.commit()
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "prueba inválida")
             credentials = self.settings.service_tokens.get(row["service_token_ref"])
-            if not credentials:
-                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "credencial no disponible")
-            conn.execute("UPDATE challenges SET used=1 WHERE challenge_id=?", (request.challenge_id,))
-            conn.execute("UPDATE enrollments SET state='CONSUMED', consumed_at=? WHERE enrollment_id=?",
-                         (_iso(_utcnow()), enrollment_id))
+            if not credentials or not credentials.get("auth_client_id") or not credentials.get("auth_client_secret"):
+                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "BLOCKED: credencial no disponible")
+            # Sin política concreta no se entrega ni se consume (la transacción se revierte).
+            check_policy(row["service_token_ref"], credentials.get("policy"))
+            conn.execute("UPDATE enrollments SET state='CONSUMED', consumed_at=?, verifier_cipher=x'' "
+                         "WHERE enrollment_id=?", (_iso(_utcnow()), enrollment_id))
             conn.commit()
             return {"auth_client_id": credentials["auth_client_id"],
                     "auth_client_secret": credentials["auth_client_secret"]}
@@ -278,7 +329,8 @@ class BrokerStore:
     def revoke(self, enrollment_id: str) -> None:
         with self._connect() as conn:
             changed = conn.execute(
-                "UPDATE enrollments SET state='REVOKED' WHERE enrollment_id=? AND state!='CONSUMED'",
+                "UPDATE enrollments SET state='REVOKED', verifier_cipher=x'' "
+                "WHERE enrollment_id=? AND state NOT IN ('CONSUMED', 'REVOKED')",
                 (enrollment_id,),
             ).rowcount
         if not changed:
@@ -298,7 +350,7 @@ class BrokerStore:
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     store = BrokerStore(settings)
-    app = FastAPI(title="Axis Enrollment", version="0.1.0")
+    app = FastAPI(title="Axis Enrollment", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
 
     def require_admin(authorization: str | None = Header(default=None)) -> None:
@@ -306,6 +358,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         supplied = authorization[len(prefix):] if authorization and authorization.startswith(prefix) else ""
         if not hmac.compare_digest(supplied, settings.admin_token):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "administrador no autorizado")
+
+    @app.middleware("http")
+    async def no_store(request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/health/ready")
     def health() -> dict[str, str]:
@@ -323,7 +381,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/v1/enrollments/{enrollment_id}/challenge")
     def challenge(enrollment_id: str, request: ChallengeRequest) -> dict[str, Any]:
-        return store.challenge(enrollment_id)
+        return store.challenge(enrollment_id, request.scheme)
 
     @app.post("/v1/enrollments/{enrollment_id}/redeem")
     def redeem(enrollment_id: str, request: RedeemRequest) -> dict[str, str]:

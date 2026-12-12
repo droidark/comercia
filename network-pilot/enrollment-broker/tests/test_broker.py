@@ -14,7 +14,8 @@ def make_client(tmp_path):
         database_path=tmp_path / "broker.sqlite3",
         master_key=b"m" * 32,
         admin_token="a" * 32,
-        service_tokens={"node-a": {"auth_client_id": "client-id-test", "auth_client_secret": "secret-test"}},
+        service_tokens={"node-a": {"auth_client_id": "client-id-test", "auth_client_secret": "secret-test",
+                                   "policy": {"decision": "non_identity", "include": [{"service_token": "node-a"}]}}},
     )
     return TestClient(create_app(settings)), settings
 
@@ -76,9 +77,10 @@ def test_canje_unico_compatible_con_cliente_16(tmp_path):
 def test_tres_pruebas_invalidas_revocan(tmp_path):
     client, _ = make_client(tmp_path)
     enrollment = create(client)
-    challenge, _ = proof_for(client, enrollment)
-    payload = {"challenge_id": challenge["challenge_id"], "proof": "0" * 64}
+    # Cada reto vale un intento (0026): cada prueba inválida usa un reto nuevo.
     for _ in range(3):
+        challenge, _ = proof_for(client, enrollment)
+        payload = {"challenge_id": challenge["challenge_id"], "proof": "0" * 64}
         assert client.post(f"/v1/enrollments/{enrollment['enrollment_id']}/redeem", json=payload).status_code == 401
     status_response = client.get(
         f"/v1/enrollments/{enrollment['enrollment_id']}",
