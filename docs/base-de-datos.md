@@ -1,7 +1,7 @@
 # Base de datos de la aplicación ComercIA
 
 > Borrador vivo. Última actualización: 2026-12-12 · Autor de la petición: Fozz.
-> Estado: diseño, sin código ni migraciones escritas. Contexto del cambio en [`docs/context/0019-diseno-base-de-datos.md`](context/0019-diseno-base-de-datos.md).
+> Estado: diseño, sin código ni migraciones escritas. Contexto del cambio en [`docs/context/0019-diseno-base-de-datos.md`](context/0019-diseno-base-de-datos.md) y [`0020-diagrama-base-de-datos.md`](context/0020-diagrama-base-de-datos.md).
 > Parte de la arquitectura propuesta en el PR #13 (`docs/architecture.md`, entrada 0018) y de la máquina de estados del mercado B2B (PR #11 y #12, entradas 0016 y 0017, issue #10).
 
 ## Resumen
@@ -49,6 +49,114 @@ El documento termina con [el flujo inicial de punta a punta](#el-flujo-inicial-d
 | `datos` | Datos y métricas | Observaciones de línea base y vistas para las hipótesis H1 a H5 del whitepaper |
 
 Regla de la arquitectura: ningún módulo lee las tablas de otro desde el código; llama a su servicio. Las llaves foráneas entre esquemas sí existen, porque protegen la integridad del dinero dentro de una sola transacción.
+
+## Diagrama por esquema
+
+Vista general de las tablas principales agrupadas por esquema de Postgres (entrada 0020). En naranja, el centro del flujo: `operacion` y `asignacion`. Cada flecha sale de la tabla referida y llega a la que guarda la llave foránea; las punteadas son vínculos de negocio, no llaves.
+
+![Base de datos de ComercIA por esquema](img/base-de-datos-esquemas.png)
+
+Fuente en Mermaid (la imagen se generó con ella; si cambia, se regenera la imagen):
+
+```mermaid
+flowchart LR
+    classDef t fill:#ffffff,stroke:#475569,color:#0f172a,text-align:left
+    classDef c fill:#fff7ed,stroke:#c2410c,color:#0f172a,text-align:left,stroke-width:2px
+
+    subgraph identidad["identidad"]
+        persona["<b>persona</b><br/>id PK<br/>auth_sub<br/>estado"]:::t
+        organizacion["<b>organizacion</b><br/>id PK<br/>nombre_publico · tipo<br/>estado"]:::t
+        membresia["<b>membresia</b><br/>persona_id FK<br/>organizacion_id FK<br/>papel"]:::t
+        org_rol["<b>organizacion_rol</b><br/>organizacion_id FK<br/>rol"]:::t
+        ubicacion["<b>ubicacion</b><br/>id PK<br/>organizacion_id FK<br/>region_id FK<br/>tipo · punto (PostGIS)"]:::t
+    end
+
+    subgraph privado["privado (datos personales)"]
+        persona_dato["<b>persona_dato</b><br/>persona_id PK/FK<br/>nombre · telefono · correo"]:::t
+        org_fiscal["<b>organizacion_fiscal</b><br/>organizacion_id PK/FK<br/>rfc · regimen_fiscal"]:::t
+        org_cobro["<b>organizacion_cobro</b><br/>organizacion_id FK<br/>proveedor · cuenta_proveedor_id"]:::t
+    end
+
+    subgraph catalogo["catalogo"]
+        producto["<b>producto</b><br/>id PK<br/>clave · presentacion_g"]:::t
+        lote["<b>lote</b><br/>id PK<br/>productor_id FK · producto_id FK<br/>origen_ubicacion_id FK<br/>cantidad_total_g · reservada_g<br/>precio_piso_centavos_kg · estado"]:::t
+        transformacion["<b>transformacion</b><br/>lote_entrada_id FK<br/>lote_salida_id FK<br/>merma · costo_centavos"]:::t
+    end
+
+    subgraph mercado["mercado"]
+        operacion["<b>operacion</b><br/>id PK<br/>modalidad (PUJA / PRECIO_PUBLICADO)<br/>comprador_id FK · producto_id FK<br/>destino_ubicacion_id FK · ronda_id FK<br/>cantidad_g · precio_maximo_centavos_kg<br/>ventana_entrega · <b>estado</b>"]:::c
+        ronda["<b>ronda</b><br/>id PK<br/>region_id FK<br/>abre_en · cierra_en · estado"]:::t
+        oferta["<b>oferta</b> (sellada)<br/>id PK<br/>ronda_id FK · lote_id FK<br/>cantidad_g · precio_piso_centavos_kg"]:::t
+        asignacion["<b>asignacion</b><br/>id PK<br/>operacion_id FK · oferta_id FK<br/>cotizacion_id FK · corrida_motor_id FK<br/>b · a · t · q · τ · comision<br/>excedente S y su reparto<br/>regla_comision_id · regla_reparto_id"]:::c
+    end
+
+    subgraph logistica["logistica"]
+        region["<b>region</b><br/>id PK<br/>clave · area (PostGIS)"]:::t
+        tramo["<b>tramo</b><br/>origen_id FK · destino_id FK<br/>tipo · distancia · costo_ref"]:::t
+        vehiculo["<b>vehiculo</b><br/>transportista_id FK<br/>capacidad_g"]:::t
+        cotizacion["<b>cotizacion_flete</b><br/>ronda_id FK · vehiculo_id FK<br/>transportista_id FK<br/>ventana · precio_centavos_kg"]:::t
+        envio["<b>envio</b><br/>operacion_id FK<br/>estado"]:::t
+        pierna["<b>pierna</b><br/>envio_id FK · tramo_id FK<br/>transportista_id FK · cotizacion_id FK<br/>orden · estado"]:::t
+        evidencia["<b>evidencia</b><br/>pierna_id FK<br/>tipo · foto · peso · punto<br/>clave_idempotencia"]:::t
+    end
+
+    subgraph pagos["pagos y fiscal"]
+        pago["<b>pago</b><br/>operacion_id FK<br/>tipo (PRODUCTO / FLETE)<br/>beneficiario_id FK<br/>monto_centavos · comision<br/>referencia_proveedor · estado"]:::t
+        aviso["<b>aviso_proveedor</b><br/>pago_id FK<br/>evento_proveedor_id (único)<br/>cuerpo jsonb"]:::t
+        liquidacion["<b>liquidacion</b><br/>pago_id FK · beneficiario_id FK<br/>asignacion_id FK<br/>bruto · retenciones · neto"]:::t
+        retencion["<b>fiscal.retencion</b><br/>liquidacion_id FK<br/>ISR / IVA · tasa · cfdi_uuid"]:::t
+    end
+
+    subgraph transversal["reglas · motor · auditoria · eventos · datos"]
+        regla["<b>reglas.regla_version</b><br/>tipo · version<br/>parametros jsonb · sha256"]:::t
+        corrida["<b>motor.corrida_motor</b><br/>ronda_id FK<br/>problema · solucion (jsonb)<br/>run_id sha256 · estado"]:::t
+        transicion["<b>auditoria.transicion</b><br/>maquina · desde · hacia · comando"]:::t
+        evento["<b>auditoria.evento</b> (inmutable)<br/>maquina · agregado_id<br/>desde · hacia · comando FK<br/>actor · clave_idempotencia"]:::t
+        outbox["<b>eventos.outbox</b><br/>tipo · canal · cuerpo"]:::t
+        linea_base["<b>datos.observacion_linea_base</b><br/>region_id FK · producto_id FK<br/>precio_intermediario_centavos_kg"]:::t
+    end
+
+    persona --- membresia --- organizacion
+    persona --- persona_dato
+    organizacion --- org_rol
+    organizacion --- org_fiscal
+    organizacion --- org_cobro
+    organizacion --> ubicacion
+    region --> ubicacion
+    ubicacion --> tramo
+    organizacion --> vehiculo
+
+    producto --> lote
+    organizacion -- produce --> lote
+    lote --> transformacion
+
+    organizacion -- compra --> operacion
+    region --> ronda
+    ronda --> operacion
+    ronda --> oferta
+    lote --> oferta
+    ronda --> cotizacion
+    vehiculo --> cotizacion
+    ronda --> corrida
+
+    operacion --> asignacion
+    oferta --> asignacion
+    cotizacion --> asignacion
+    corrida --> asignacion
+    regla --> asignacion
+
+    operacion --> envio --> pierna --> evidencia
+    tramo --> pierna
+
+    operacion --> pago --> aviso
+    pago --> liquidacion --> retencion
+    asignacion --> liquidacion
+
+    transicion --> evento
+    operacion -. "cada cambio de estado" .-> evento
+    evento -. "aviso" .-> outbox
+    linea_base -. "piso 1.5x" .-> lote
+```
 
 ## Diagrama entidad-relación
 
