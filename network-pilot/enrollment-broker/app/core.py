@@ -29,6 +29,10 @@ from typing import Callable, Protocol
 from argon2.low_level import Type, hash_secret_raw
 
 SCHEME = "axis-comercia-enrollment/v1"
+# v2 (decisión del usuario, 0025): seis valores elegidos por el usuario e
+# importados localmente por el admin; NFKC sin minúsculas.
+SCHEME_V2 = "axis-comercia-enrollment/v2"
+SCHEMES = (SCHEME, SCHEME_V2)
 WORDLIST_ID = "eff-short-1-v1"
 WORDLIST_PATH = Path(__file__).resolve().parents[1] / "wordlists" / f"{WORDLIST_ID}.txt"
 WORDLIST_SHA256 = "baa6dcee905fb968891ff3e7b55143ed048fac42c144ddf2a2de601f51568cf1"
@@ -116,18 +120,18 @@ def generate_phrase(words: list[str]) -> str:
     return " ".join(secrets.choice(words) for _ in range(6))
 
 
-def canonical(phrase: str) -> bytes:
-    return f"{SCHEME}|{phrase}".encode("utf-8")
+def canonical(phrase: str, scheme: str = SCHEME) -> bytes:
+    return f"{scheme}|{phrase}".encode("utf-8")
 
 
-def derive(phrase: str, salt: bytes, p: dict) -> bytes:
-    return hash_secret_raw(secret=canonical(phrase), salt=salt, time_cost=p["time_cost"],
+def derive(phrase: str, salt: bytes, p: dict, scheme: str = SCHEME) -> bytes:
+    return hash_secret_raw(secret=canonical(phrase, scheme), salt=salt, time_cost=p["time_cost"],
                            memory_cost=p["memory_kib"], parallelism=p["parallelism"],
                            hash_len=32, type=Type.ID)
 
 
-def expected_proof(key: bytes, enrollment_id: str, nonce: bytes) -> str:
-    message = f"{SCHEME}|proof|{enrollment_id}|".encode("utf-8") + nonce
+def expected_proof(key: bytes, enrollment_id: str, nonce: bytes, scheme: str = SCHEME) -> str:
+    message = f"{scheme}|proof|{enrollment_id}|".encode("utf-8") + nonce
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
@@ -143,7 +147,7 @@ class CredentialSource(Protocol):
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS enrollments (
   id TEXT PRIMARY KEY, node_alias TEXT NOT NULL, role TEXT NOT NULL, token_ref TEXT NOT NULL,
-  state TEXT NOT NULL, salt BLOB, key BLOB, argon2 TEXT NOT NULL,
+  state TEXT NOT NULL, scheme TEXT NOT NULL, salt BLOB, key BLOB, argon2 TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, expires_at REAL NOT NULL,
   closed_at REAL, close_reason TEXT
 );
@@ -194,21 +198,26 @@ class Broker:
         log.info("enrollment %s -> %s (%s)", enrollment_id, state, reason)
 
     # -- administración --
-    def create(self, node_alias: str, role: str, token_ref: str) -> dict:
+    def create(self, node_alias: str, role: str, token_ref: str, imported_phrase: str | None = None) -> dict:
+        """v1: genera las palabras (se devuelven una vez). v2: `imported_phrase` ya
+        normalizada por el admin en local; no se devuelve."""
         enrollment_id = "enr-" + secrets.token_hex(8)
-        phrase = generate_phrase(self.words)
+        scheme = SCHEME_V2 if imported_phrase is not None else SCHEME
+        phrase = imported_phrase if imported_phrase is not None else generate_phrase(self.words)
         salt = secrets.token_bytes(16)
         params = self.settings.argon2
-        key = derive(phrase, salt, params)
+        key = derive(phrase, salt, params, scheme)
         now = self.clock()
         with self._tx() as db:
-            db.execute("INSERT INTO enrollments (id,node_alias,role,token_ref,state,salt,key,argon2,created_at,expires_at)"
-                       " VALUES (?,?,?,?,?,?,?,?,?,?)",
-                       (enrollment_id, node_alias, role, token_ref, CREATED, salt, key,
+            db.execute("INSERT INTO enrollments (id,node_alias,role,token_ref,state,scheme,salt,key,argon2,"
+                       "created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (enrollment_id, node_alias, role, token_ref, CREATED, scheme, salt, key,
                         json.dumps(params, sort_keys=True), now, now + self.settings.enrollment_ttl_s))
-        log.info("enrollment %s created for %s/%s", enrollment_id, node_alias, role)
-        return {"enrollment_id": enrollment_id, "words": phrase, "wordlist": WORDLIST_ID,
-                "expires_at": now + self.settings.enrollment_ttl_s}
+        log.info("enrollment %s created for %s/%s (%s)", enrollment_id, node_alias, role, scheme)
+        out = {"enrollment_id": enrollment_id, "scheme": scheme, "expires_at": now + self.settings.enrollment_ttl_s}
+        if imported_phrase is None:
+            out.update(words=phrase, wordlist=WORDLIST_ID)
+        return out
 
     def revoke(self, enrollment_id: str, reason: str = "admin") -> dict:
         with self._tx() as db:
@@ -229,20 +238,20 @@ class Broker:
 
     # -- nodo --
     def _live(self, db, enrollment_id: str):
-        row = db.execute("SELECT state, expires_at, attempts, salt, key, argon2 FROM enrollments WHERE id=?",
+        row = db.execute("SELECT state, expires_at, attempts, salt, key, argon2, scheme FROM enrollments WHERE id=?",
                          (enrollment_id,)).fetchone()
         if row is None:
             raise BrokerError(404, "enrollment desconocido")
-        state, expires_at, attempts, salt, key, params = row
+        state, expires_at, attempts, salt, key, params, scheme = row
         if state in TERMINAL:
             raise BrokerError(410, f"enrollment {state}")
         if self.clock() >= expires_at:
             self._close(db, enrollment_id, EXPIRED, "ttl")
             return None
-        return state, attempts, salt, key, params
+        return state, attempts, salt, key, params, scheme
 
     def challenge(self, enrollment_id: str, scheme: str) -> dict:
-        if scheme != SCHEME:
+        if scheme not in SCHEMES:
             raise BrokerError(400, "esquema no soportado")
         with self._tx() as db:
             live = self._live(db, enrollment_id)
@@ -250,7 +259,9 @@ class Broker:
                 expired = True
             else:
                 expired = False
-                _, _, salt, _, params = live
+                _, _, salt, _, params, stored_scheme = live
+                if scheme != stored_scheme:
+                    raise BrokerError(400, "el esquema no coincide con la solicitud")
                 challenge_id = "chl-" + secrets.token_hex(12)
                 nonce = secrets.token_bytes(32)
                 db.execute("INSERT INTO challenges (id,enrollment_id,nonce,expires_at) VALUES (?,?,?,?)",
@@ -258,7 +269,7 @@ class Broker:
                 db.execute("UPDATE enrollments SET state=? WHERE id=?", (CHALLENGED, enrollment_id))
         if expired:
             raise BrokerError(410, "enrollment EXPIRED")
-        return {"challenge_id": challenge_id, "salt": base64.b64encode(salt).decode(),
+        return {"challenge_id": challenge_id, "scheme": scheme, "salt": base64.b64encode(salt).decode(),
                 "nonce": base64.b64encode(nonce).decode(), "argon2id": json.loads(params)}
 
     def redeem(self, enrollment_id: str, challenge_id: object, proof: object) -> dict:
@@ -278,7 +289,7 @@ class Broker:
         live = self._live(db, enrollment_id)
         if live is None:
             return BrokerError(410, "enrollment EXPIRED")
-        state, attempts, salt, key, _ = live
+        state, attempts, salt, key, _, scheme = live
         ch = db.execute("SELECT nonce, expires_at, used FROM challenges WHERE id=? AND enrollment_id=?",
                         (challenge_id, enrollment_id)).fetchone()
         if ch is None or state != CHALLENGED:
@@ -289,7 +300,7 @@ class Broker:
             return self._fail(db, enrollment_id, attempts, 409, "reto ya usado (replay)")
         if self.clock() >= ch_expires:
             return self._fail(db, enrollment_id, attempts, 410, "reto caducado")
-        if not hmac.compare_digest(expected_proof(key, enrollment_id, nonce), proof):
+        if not hmac.compare_digest(expected_proof(key, enrollment_id, nonce, scheme), proof):
             return self._fail(db, enrollment_id, attempts, 403, "prueba inválida")
         token_ref = db.execute("SELECT token_ref FROM enrollments WHERE id=?", (enrollment_id,)).fetchone()[0]
         try:

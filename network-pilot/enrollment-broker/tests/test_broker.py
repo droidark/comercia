@@ -310,3 +310,94 @@ def test_lista_numerada_numero_palabra():
     assert core.parse_wordlist("# lista\n2:Brisa\n1: alba\n3=cobre\n") == ["alba", "brisa", "cobre"]
     with pytest.raises(RuntimeError):
         core.parse_wordlist("1:alba\n1:brisa\n")
+
+
+# --- contrato v2: seis valores del usuario importados por el admin -----------------
+
+V2_VALUES = ["Alfa#1x", "B3ta-Zeta!", "GAMMA_42", "d€lta.Q", "EPS!", "Zeta%9w"]
+
+
+def v2_file(tmp_path, values=V2_VALUES, mode=0o600, crlf=True):
+    f = tmp_path / ".env"
+    nl = "\r\n" if crlf else "\n"
+    f.write_text(nl.join(f"{i}:{v}" for i, v in enumerate(values, 1)) + nl, encoding="utf-8", newline="")
+    f.chmod(mode)
+    return f
+
+
+def test_v2_admin_importa_y_el_nodo_redime_con_el_archivo(env, tmp_path, monkeypatch, capsys):
+    broker, api, *_ = env
+    f = v2_file(tmp_path)
+    phrase = client.normalize_phrase_v2(client.read_numbered_file(str(f)))
+    item = broker.create("comercia-node-b", "comercia-worker", "tok-node-b", imported_phrase=phrase)
+    assert item["scheme"] == core.SCHEME_V2 and "words" not in item
+
+    def post(url, body, timeout):
+        r = api.post(url.removeprefix("https://broker.test"), json=body)
+        if r.status_code != 200:
+            raise client.EnrollError(f"HTTP {r.status_code}", client.EXIT_BROKER)
+        return r.json()
+
+    monkeypatch.setattr(client, "_post", post)
+    rc = client.main(["enroll", "--mdm-path", str(tmp_path / "mdm.xml"), "--team", "lingering-moon-097c",
+                      "--enrollment-id", item["enrollment_id"], "--broker-url", "https://broker.test",
+                      "--phrase-file", str(f)])
+    out = capsys.readouterr()
+    assert rc == 0 and state(broker, item["enrollment_id"]) == core.CONSUMED
+    assert CSECRET in (tmp_path / "mdm.xml").read_text()
+    for v in V2_VALUES:
+        assert v not in out.out + out.err
+
+
+def test_v2_respeta_mayusculas_y_no_mezcla_esquemas(env, tmp_path):
+    broker, api, *_ = env
+    phrase = client.normalize_phrase_v2(V2_VALUES)
+    item = broker.create("comercia-node-b", "comercia-worker", "tok-node-b", imported_phrase=phrase)
+    eid = item["enrollment_id"]
+    assert api.post(f"/v1/enrollments/{eid}/challenge", json={"scheme": core.SCHEME}).status_code == 400
+    import base64
+    ch = api.post(f"/v1/enrollments/{eid}/challenge", json={"scheme": core.SCHEME_V2}).json()
+    lower = phrase.lower()
+    key = client.derive_key(lower, base64.b64decode(ch["salt"]), ch["argon2id"], core.SCHEME_V2)
+    bad = client.proof(key, eid, base64.b64decode(ch["nonce"]), core.SCHEME_V2)
+    assert api.post(f"/v1/enrollments/{eid}/redeem", json={"challenge_id": ch["challenge_id"], "proof": bad}).status_code == 403
+
+
+@pytest.mark.parametrize("content,why", [
+    ("1:a\n2:b\n3:c\n4:d\n5:e\n", "faltan valores"),
+    ("1:a\n1:b\n3:c\n4:d\n5:e\n6:f\n", "número repetido"),
+    ("1:a\n2:b b\n3:c\n4:d\n5:e\n6:f\n", "espacio dentro"),
+    ("a\nb\nc\nd\ne\nf\n", "sin número"),
+])
+def test_v2_archivo_invalido(tmp_path, content, why):
+    f = tmp_path / ".env"
+    f.write_text(content)
+    f.chmod(0o600)
+    with pytest.raises(client.EnrollError):
+        client.normalize_phrase_v2(client.read_numbered_file(str(f)))
+
+
+def test_v2_archivo_legible_por_otros_se_rechaza(tmp_path):
+    with pytest.raises(client.EnrollError):
+        client.read_numbered_file(str(v2_file(tmp_path, mode=0o644)))
+
+
+def test_v2_herramienta_admin_no_imprime_valores(tmp_path, capsys):
+    from app import admin
+    db = tmp_path / "b.db"
+    rc = admin.main(["import", "--db", str(db), "--phrase-file", str(v2_file(tmp_path)), "--alias", "comercia-node-b",
+                     "--role", "comercia-worker", "--token-ref", "tok-node-b"])
+    out = capsys.readouterr()
+    assert rc == 0 and json.loads(out.out)["scheme"] == core.SCHEME_V2
+    for v in V2_VALUES:
+        assert v not in out.out + out.err
+    import sqlite3
+    dump = "\n".join(sqlite3.connect(db).iterdump())
+    assert not any(v in dump for v in V2_VALUES)
+
+
+def test_serve_no_arranca_sin_tls(tmp_path, capsys):
+    from app import serve
+    rc = serve.main(["--cert", str(tmp_path / "c.pem"), "--key", str(tmp_path / "k.pem"), "--db", str(tmp_path / "b.db"),
+                     "--secrets", str(tmp_path / "s.json"), "--admin-token-file", str(tmp_path / "a.token")])
+    assert rc == 2 and "falta" in capsys.readouterr().err

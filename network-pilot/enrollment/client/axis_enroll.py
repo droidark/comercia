@@ -38,7 +38,12 @@ import urllib.request
 from xml.sax.saxutils import escape
 
 SCHEME = "axis-comercia-enrollment/v1"
+SCHEME_V2 = "axis-comercia-enrollment/v2"
+SCHEMES = (SCHEME, SCHEME_V2)
 WORD_RE = re.compile(r"^[a-z]+$")
+# v2: seis valores elegidos por el usuario (mayúsculas, dígitos y símbolos),
+# sin espacios ni caracteres de control, 1..64 caracteres cada uno.
+TOKEN_V2_RE = re.compile(r"^[^\s\x00-\x1f\x7f]{1,64}$")
 ENROLLMENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{7,63}$")
 ALIAS_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 TEAM_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -74,13 +79,47 @@ def normalize_phrase(raw: str) -> str:
     return " ".join(words)
 
 
-def canonical_string(phrase: str) -> str:
-    return f"{SCHEME}|{phrase}"
+def normalize_phrase_v2(values: list[str]) -> str:
+    """v2: NFKC sin pasar a minúsculas; exactamente seis valores sin espacios."""
+    tokens = [unicodedata.normalize("NFKC", v).strip() for v in values]
+    if len(tokens) != 6:
+        raise EnrollError("se esperan exactamente seis valores", EXIT_USAGE)
+    if not all(TOKEN_V2_RE.match(t) for t in tokens):
+        raise EnrollError("cada valor: 1..64 caracteres, sin espacios ni control", EXIT_USAGE)
+    return " ".join(tokens)
 
 
-def phrase_sha256(phrase: str) -> str:
+def read_numbered_file(path: str) -> list[str]:
+    """Lee `1:valor` … `6:valor` (o `n=valor`) en orden de número. No imprime nada."""
+    if os.name == "posix":
+        st = os.stat(path)
+        if st.st_mode & 0o077:
+            raise EnrollError("el archivo de la frase debe ser 0600 (solo su dueño)", EXIT_USAGE)
+    entries = {}
+    with open(path, encoding="utf-8-sig") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            match = re.match(r"^(\d+)\s*[:=]\s*(.*)$", line)
+            if not match:
+                raise EnrollError("línea sin formato número:valor", EXIT_USAGE)
+            number = int(match.group(1))
+            if number in entries:
+                raise EnrollError("número repetido en el archivo de la frase", EXIT_USAGE)
+            entries[number] = match.group(2).strip().strip('"\'')
+    if sorted(entries) != [1, 2, 3, 4, 5, 6]:
+        raise EnrollError("el archivo debe tener los números 1 a 6", EXIT_USAGE)
+    return [entries[n] for n in range(1, 7)]
+
+
+def canonical_string(phrase: str, scheme: str = SCHEME) -> str:
+    return f"{scheme}|{phrase}"
+
+
+def phrase_sha256(phrase: str, scheme: str = SCHEME) -> str:
     """Verificador del contrato. Solo se usa en pruebas: nunca se envía ni se imprime."""
-    return hashlib.sha256(canonical_string(phrase).encode("utf-8")).hexdigest()
+    return hashlib.sha256(canonical_string(phrase, scheme).encode("utf-8")).hexdigest()
 
 
 # --- prueba de posesión ---------------------------------------------------
@@ -97,7 +136,7 @@ def check_argon2_params(params: dict) -> dict:
     return out
 
 
-def derive_key(phrase: str, salt: bytes, params: dict) -> bytes:
+def derive_key(phrase: str, salt: bytes, params: dict, scheme: str = SCHEME) -> bytes:
     try:
         from argon2.low_level import Type, hash_secret_raw
     except ImportError as exc:  # pragma: no cover - depende del entorno
@@ -106,7 +145,7 @@ def derive_key(phrase: str, salt: bytes, params: dict) -> bytes:
         raise EnrollError("el salt del reto debe tener al menos 128 bits", EXIT_BROKER)
     p = check_argon2_params(params)
     return hash_secret_raw(
-        secret=canonical_string(phrase).encode("utf-8"),
+        secret=canonical_string(phrase, scheme).encode("utf-8"),
         salt=salt,
         time_cost=p["time_cost"],
         memory_cost=p["memory_kib"],
@@ -116,8 +155,8 @@ def derive_key(phrase: str, salt: bytes, params: dict) -> bytes:
     )
 
 
-def proof(key: bytes, enrollment_id: str, nonce: bytes) -> str:
-    message = f"{SCHEME}|proof|{enrollment_id}|".encode("utf-8") + nonce
+def proof(key: bytes, enrollment_id: str, nonce: bytes, scheme: str = SCHEME) -> str:
+    message = f"{scheme}|proof|{enrollment_id}|".encode("utf-8") + nonce
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
@@ -162,16 +201,18 @@ def _b64(value: object, name: str) -> bytes:
         raise EnrollError(f"{name} no es base64", EXIT_BROKER) from None
 
 
-def redeem(broker: str, enrollment_id: str, phrase: str, timeout: float) -> dict:
+def redeem(broker: str, enrollment_id: str, phrase: str, timeout: float, scheme: str = SCHEME) -> dict:
     """Pide el reto, responde la prueba y devuelve las credenciales temporales."""
+    if scheme not in SCHEMES:
+        raise EnrollError("esquema no soportado", EXIT_USAGE)
     base = f"{broker}/v1/enrollments/{enrollment_id}"
-    challenge = _post(f"{base}/challenge", {"scheme": SCHEME}, timeout)
+    challenge = _post(f"{base}/challenge", {"scheme": scheme}, timeout)
     salt = _b64(challenge.get("salt"), "salt")
     nonce = _b64(challenge.get("nonce"), "nonce")
-    key = derive_key(phrase, salt, challenge.get("argon2id") or {})
+    key = derive_key(phrase, salt, challenge.get("argon2id") or {}, scheme)
     answer = _post(
         f"{base}/redeem",
-        {"challenge_id": challenge.get("challenge_id"), "proof": proof(key, enrollment_id, nonce)},
+        {"challenge_id": challenge.get("challenge_id"), "proof": proof(key, enrollment_id, nonce, scheme)},
         timeout,
     )
     client_id = answer.get("auth_client_id")
@@ -225,18 +266,21 @@ def write_protected(path: str, content: str, tmp_dir: str | None = None) -> None
 
 # --- comandos --------------------------------------------------------------
 
-def _read_phrase() -> str:
+def _read_phrase(phrase_file: str | None) -> tuple[str, str]:
+    """Devuelve (frase normalizada, esquema). Con archivo numerado: v2; si no, v1 por terminal."""
+    if phrase_file:
+        return normalize_phrase_v2(read_numbered_file(phrase_file)), SCHEME_V2
     if not sys.stdin.isatty():
         raise EnrollError("la frase solo se acepta desde una terminal interactiva", EXIT_USAGE)
-    return normalize_phrase(getpass.getpass("Seis palabras de enrolamiento (no se muestran): "))
+    return normalize_phrase(getpass.getpass("Seis palabras de enrolamiento (no se muestran): ")), SCHEME
 
 
 def cmd_enroll(args: argparse.Namespace) -> int:
     if not ENROLLMENT_ID_RE.match(args.enrollment_id):
         raise EnrollError("enrollment_id inválido", EXIT_USAGE)
     broker = check_broker_url(args.broker_url)
-    phrase = _read_phrase()
-    credentials = redeem(broker, args.enrollment_id, phrase, args.timeout)
+    phrase, scheme = _read_phrase(args.phrase_file)
+    credentials = redeem(broker, args.enrollment_id, phrase, args.timeout, scheme)
     del phrase
     write_protected(args.mdm_path, render_mdm(args.team, args.auto_connect, credentials), args.tmp_dir)
     print(json.dumps({"enrollment_id": args.enrollment_id, "step": "mdm-written", "credentials": "temporary"}))
@@ -261,6 +305,8 @@ def main(argv: list[str] | None = None) -> int:
     enroll.add_argument("--enrollment-id", required=True)
     enroll.add_argument("--broker-url", required=True)
     enroll.add_argument("--timeout", type=float, default=15.0)
+    # Ruta (no valor) de un archivo numerado 1:…6: protegido; activa el contrato v2.
+    enroll.add_argument("--phrase-file", default=None)
     enroll.set_defaults(func=cmd_enroll)
     strip = sub.add_parser("strip-credentials", parents=[common])
     strip.set_defaults(func=cmd_strip)

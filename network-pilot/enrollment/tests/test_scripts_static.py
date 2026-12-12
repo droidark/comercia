@@ -24,7 +24,8 @@ def test_sin_secretos_ni_ips_reales():
 def test_la_frase_no_pasa_por_argumentos_ni_variables():
     for p in SCRIPTS:
         t = text(p).lower()
-        assert "--phrase" not in t and "axis_phrase" not in t and "read -s" not in t, p
+        # Solo se admite la RUTA del archivo numerado (v2), nunca el valor.
+        assert not re.search(r"--phrase(?!-file)", t) and "axis_phrase" not in t and "read -s" not in t, p
 
 
 def test_bash_estricto_y_sin_traza():
