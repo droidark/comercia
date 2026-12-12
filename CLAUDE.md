@@ -13,6 +13,29 @@ Reglas al hacer cambios:
 - Idioma del proyecto: español.
 - Todavía no hay código: la etapa actual es de análisis y diseño. No escribas código sin que el usuario lo pida.
 
+## Sincronización y comunicación obligatoria entre sesiones
+
+Toda sesión de Claude, en cualquier computadora, debe aplicar el protocolo de `docs/collaboration/session-protocol.md`.
+
+La expresión «escuchar a `main`» significa ejecutar checkpoints verificables; una sesión no debe afirmar que mantiene escucha continua en segundo plano.
+
+Antes de leer el contexto, antes de modificar archivos, antes de publicar commits y antes de terminar:
+
+1. Actualiza las referencias remotas y registra el SHA actual de `origin/main` como `base_sha`.
+2. Comprueba si `main` avanzó desde el checkpoint anterior. Si avanzó, detén la edición, revisa los cambios y vuelve a evaluar conflictos y decisiones.
+3. Si existe un PR de trabajo, lee su conversación completa: comentarios, revisiones, solicitudes de cambio, checks y nuevos commits.
+4. Registra en el PR toda observación, bloqueo, respuesta, entrega o relevo usando el evento trazable definido en el protocolo.
+5. Antes de resolver una observación, responde en el mismo PR y enlaza el identificador del evento que la originó.
+
+Reglas de coordinación:
+
+- Cada sesión declara un `session_id` y un alias no sensible de computadora `node_id`; no se publican hostname, IP, usuario local, secretos ni rutas privadas.
+- Ninguna sesión modifica la rama de otra sesión sin autorización explícita.
+- Una observación en chat local no cuenta como comunicada hasta quedar registrada en el PR.
+- No se ignoran observaciones nuevas. Se contestan como `ACK`, `RESOLVED` o `BLOCKED`.
+- Los eventos forman una cadena mediante `reply_to`; el identificador se calcula con SHA-256 sobre JSON canónico.
+- Un PR no está listo para fusionarse mientras existan eventos `OBSERVATION` o `BLOCKED` sin cierre trazable.
+
 ## Catálogo de issues
 
 Cada issue se cataloga al inicio del título con su categoría, su versión y un número de serie, y lleva la etiqueta de GitHub de su categoría y versión:
