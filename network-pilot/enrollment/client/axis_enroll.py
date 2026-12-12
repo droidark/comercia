@@ -1,0 +1,276 @@
+"""Cliente de enrolamiento Axis–ComercIA (contrato provisional v1).
+
+Un solo programa para Linux y Windows; los scripts de `linux/` y `windows/`
+solo instalan el Cloudflare One Client, llaman a este programa y verifican.
+
+Reglas que cumple (docs/network/axis-comercia-vpn.md):
+
+- La frase de seis palabras se pide con entrada oculta (`getpass`); nunca se
+  recibe por argumento, variable de entorno ni archivo, y nunca se imprime.
+- Se normaliza según `axis-comercia-enrollment/v1` (NFKC, minúsculas,
+  espacios ASCII simples).
+- Al broker no se le envía la frase ni su SHA-256: se le envía una prueba
+  HMAC sobre un reto de un solo uso, con una llave derivada por Argon2id.
+- Solo habla HTTPS con verificación de certificado; no sigue redirecciones.
+- Las credenciales temporales del service token van directo al `mdm.xml`
+  (permisos de root/administrador) y nunca a stdout, logs ni argumentos.
+
+El broker `Axis Enrollment` todavía no existe: su URL se recibe como
+parámetro obligatorio y no se inventa ninguna por defecto.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import getpass
+import hashlib
+import hmac
+import json
+import os
+import re
+import sys
+import tempfile
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from xml.sax.saxutils import escape
+
+SCHEME = "axis-comercia-enrollment/v1"
+WORD_RE = re.compile(r"^[a-z]+$")
+ENROLLMENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{7,63}$")
+ALIAS_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+TEAM_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+# Límites de los parámetros de Argon2id que acepta el cliente. El broker los
+# propone; el cliente rechaza los que estén por debajo del piso (segundo perfil
+# de RFC 9106: t=3, p=4, m=64 MiB) o por encima de lo que un nodo pequeño aguanta.
+ARGON2_MIN = {"time_cost": 3, "memory_kib": 64 * 1024, "parallelism": 1}
+ARGON2_MAX = {"time_cost": 10, "memory_kib": 1024 * 1024, "parallelism": 8}
+
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_BROKER = 3
+EXIT_LOCAL = 4
+
+
+class EnrollError(Exception):
+    def __init__(self, message: str, code: int = EXIT_LOCAL) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+# --- frase -----------------------------------------------------------------
+
+def normalize_phrase(raw: str) -> str:
+    """Normaliza la frase y exige exactamente seis palabras de letras a-z."""
+    text = unicodedata.normalize("NFKC", raw).lower()
+    words = text.split()
+    if len(words) != 6:
+        raise EnrollError("la frase debe tener exactamente seis palabras", EXIT_USAGE)
+    if not all(WORD_RE.match(w) for w in words):
+        raise EnrollError("cada palabra debe tener solo letras a-z sin acentos", EXIT_USAGE)
+    return " ".join(words)
+
+
+def canonical_string(phrase: str) -> str:
+    return f"{SCHEME}|{phrase}"
+
+
+def phrase_sha256(phrase: str) -> str:
+    """Verificador del contrato. Solo se usa en pruebas: nunca se envía ni se imprime."""
+    return hashlib.sha256(canonical_string(phrase).encode("utf-8")).hexdigest()
+
+
+# --- prueba de posesión ---------------------------------------------------
+
+def check_argon2_params(params: dict) -> dict:
+    out = {}
+    for key in ("time_cost", "memory_kib", "parallelism"):
+        value = params.get(key)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise EnrollError(f"parámetro Argon2id inválido: {key}", EXIT_BROKER)
+        if not ARGON2_MIN[key] <= value <= ARGON2_MAX[key]:
+            raise EnrollError(f"parámetro Argon2id fuera de límites: {key}={value}", EXIT_BROKER)
+        out[key] = value
+    return out
+
+
+def derive_key(phrase: str, salt: bytes, params: dict) -> bytes:
+    try:
+        from argon2.low_level import Type, hash_secret_raw
+    except ImportError as exc:  # pragma: no cover - depende del entorno
+        raise EnrollError("falta argon2-cffi (instala client/requirements.txt)") from exc
+    if len(salt) < 16:
+        raise EnrollError("el salt del reto debe tener al menos 128 bits", EXIT_BROKER)
+    p = check_argon2_params(params)
+    return hash_secret_raw(
+        secret=canonical_string(phrase).encode("utf-8"),
+        salt=salt,
+        time_cost=p["time_cost"],
+        memory_cost=p["memory_kib"],
+        parallelism=p["parallelism"],
+        hash_len=32,
+        type=Type.ID,
+    )
+
+
+def proof(key: bytes, enrollment_id: str, nonce: bytes) -> str:
+    message = f"{SCHEME}|proof|{enrollment_id}|".encode("utf-8") + nonce
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+# --- broker ----------------------------------------------------------------
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # noqa: D401
+        return None
+
+
+def check_broker_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise EnrollError("la URL del broker debe ser https://<host>", EXIT_USAGE)
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise EnrollError("la URL del broker no lleva usuario, consulta ni fragmento", EXIT_USAGE)
+    return url.rstrip("/")
+
+
+def _post(url: str, body: dict, timeout: float) -> dict:
+    data = json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(
+        url, data=data, method="POST",
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+    )
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler())
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            return json.loads(response.read(64 * 1024).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise EnrollError(f"el broker respondió HTTP {exc.code}", EXIT_BROKER) from None
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise EnrollError(f"sin respuesta válida del broker: {type(exc).__name__}", EXIT_BROKER) from None
+
+
+def _b64(value: object, name: str) -> bytes:
+    if not isinstance(value, str):
+        raise EnrollError(f"el reto no trae {name}", EXIT_BROKER)
+    try:
+        return base64.b64decode(value, validate=True)
+    except ValueError:
+        raise EnrollError(f"{name} no es base64", EXIT_BROKER) from None
+
+
+def redeem(broker: str, enrollment_id: str, phrase: str, timeout: float) -> dict:
+    """Pide el reto, responde la prueba y devuelve las credenciales temporales."""
+    base = f"{broker}/v1/enrollments/{enrollment_id}"
+    challenge = _post(f"{base}/challenge", {"scheme": SCHEME}, timeout)
+    salt = _b64(challenge.get("salt"), "salt")
+    nonce = _b64(challenge.get("nonce"), "nonce")
+    key = derive_key(phrase, salt, challenge.get("argon2id") or {})
+    answer = _post(
+        f"{base}/redeem",
+        {"challenge_id": challenge.get("challenge_id"), "proof": proof(key, enrollment_id, nonce)},
+        timeout,
+    )
+    client_id = answer.get("auth_client_id")
+    client_secret = answer.get("auth_client_secret")
+    if not (isinstance(client_id, str) and isinstance(client_secret, str) and client_id and client_secret):
+        raise EnrollError("el broker no entregó credenciales", EXIT_BROKER)
+    return {"auth_client_id": client_id, "auth_client_secret": client_secret}
+
+
+# --- mdm.xml ---------------------------------------------------------------
+
+def render_mdm(team: str, auto_connect: int, credentials: dict | None) -> str:
+    if not TEAM_RE.match(team):
+        raise EnrollError("nombre técnico de organización inválido", EXIT_USAGE)
+    if not 0 <= auto_connect <= 1440:
+        raise EnrollError("auto_connect debe estar entre 0 y 1440", EXIT_USAGE)
+    lines = ["<dict>",
+             "  <key>organization</key>", f"  <string>{escape(team)}</string>",
+             "  <key>service_mode</key>", "  <string>warp</string>",
+             "  <key>auto_connect</key>", f"  <integer>{auto_connect}</integer>",
+             "  <key>onboarding</key>", "  <false/>"]
+    if credentials:
+        lines += ["  <key>auth_client_id</key>", f"  <string>{escape(credentials['auth_client_id'])}</string>",
+                  "  <key>auth_client_secret</key>", f"  <string>{escape(credentials['auth_client_secret'])}</string>"]
+    lines.append("</dict>")
+    return "\n".join(lines) + "\n"
+
+
+def write_protected(path: str, content: str, tmp_dir: str | None = None) -> None:
+    """Escritura atómica; en POSIX queda 0600.
+
+    En Windows el temporal se escribe en `tmp_dir` (carpeta ya restringida a
+    Administradores y SYSTEM, misma unidad) y el script fija la ACL del destino.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".mdm-", dir=tmp_dir or directory)
+    try:
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+# --- comandos --------------------------------------------------------------
+
+def _read_phrase() -> str:
+    if not sys.stdin.isatty():
+        raise EnrollError("la frase solo se acepta desde una terminal interactiva", EXIT_USAGE)
+    return normalize_phrase(getpass.getpass("Seis palabras de enrolamiento (no se muestran): "))
+
+
+def cmd_enroll(args: argparse.Namespace) -> int:
+    if not ENROLLMENT_ID_RE.match(args.enrollment_id):
+        raise EnrollError("enrollment_id inválido", EXIT_USAGE)
+    broker = check_broker_url(args.broker_url)
+    phrase = _read_phrase()
+    credentials = redeem(broker, args.enrollment_id, phrase, args.timeout)
+    del phrase
+    write_protected(args.mdm_path, render_mdm(args.team, args.auto_connect, credentials), args.tmp_dir)
+    print(json.dumps({"enrollment_id": args.enrollment_id, "step": "mdm-written", "credentials": "temporary"}))
+    return EXIT_OK
+
+
+def cmd_strip(args: argparse.Namespace) -> int:
+    write_protected(args.mdm_path, render_mdm(args.team, args.auto_connect, None), args.tmp_dir)
+    print(json.dumps({"step": "credentials-removed"}))
+    return EXIT_OK
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--mdm-path", required=True)
+    common.add_argument("--team", required=True)
+    common.add_argument("--auto-connect", type=int, default=1)
+    common.add_argument("--tmp-dir", default=None)
+    enroll = sub.add_parser("enroll", parents=[common])
+    enroll.add_argument("--enrollment-id", required=True)
+    enroll.add_argument("--broker-url", required=True)
+    enroll.add_argument("--timeout", type=float, default=15.0)
+    enroll.set_defaults(func=cmd_enroll)
+    strip = sub.add_parser("strip-credentials", parents=[common])
+    strip.set_defaults(func=cmd_strip)
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except EnrollError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return exc.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

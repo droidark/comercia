@@ -28,6 +28,9 @@ curl http://127.0.0.1:8102/peer/health
 
 ## Ejecución en dos computadoras
 
+Antes, enrola cada computadora en la red privada con `network-pilot/enrollment/` (instrucciones en `network-pilot/enrollment/README.md`).
+
+
 Cada computadora construye la misma imagen, pero usa alias y rol distintos.
 
 Computadora A:
