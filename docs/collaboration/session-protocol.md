@@ -89,3 +89,13 @@ Este PR ejecuta la primera prueba:
 ## Seguridad
 
 No publicar hostname real, IP, usuario del sistema, tokens, cookies, rutas privadas ni datos personales de la computadora.
+
+## Relación con la red privada Axis–ComercIA
+
+La red descrita en `docs/network/axis-comercia-vpn.md` podrá transportar telemetría y flujos autorizados entre sesiones y servicios, pero no cambia el canal oficial:
+
+- Los eventos `READY`, `OBSERVATION`, `ACK`, `RESOLVED`, `BLOCKED` y `HANDOFF` continúan en el PR.
+- Los mensajes recibidos por Kafka, MongoDB Change Streams, Redis Pub/Sub o WebSocket se consideran evidencia auxiliar y deben referenciarse desde un evento del PR.
+- La pérdida de la VPN no puede borrar el historial ni impedir reconstruir decisiones.
+- Cada evento de red deberá incluir un `connection_id`, identidad de carga, servicio, alcance autorizado y fecha UTC, sin incluir secretos.
+
