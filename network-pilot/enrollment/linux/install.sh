@@ -21,7 +21,7 @@ readonly MESH_RANGE="100.96.0.0/12"
 
 # Códigos de salida: 0 OK, 2 uso, 3 broker, 4 local, 10 BLOCKED (falta dependencia externa).
 ENROLLMENT_ID="" BROKER_URL="" TEAM="" ALIAS="" ROLE="" AUTO_CONNECT="1" HEALTH_PORT="8000"
-SKIP_INSTALL=0 CREDENTIALS_WRITTEN=0 PHRASE_FILE="" KEEP_PHRASE_FILE=0
+SKIP_INSTALL=0 CREDENTIALS_WRITTEN=0 PHRASE_FILE="" KEEP_PHRASE_FILE=0 BROKER_CA=""
 
 log() { printf '[axis-enroll] %s\n' "$*" >&2; }
 die() { log "ERROR: $2"; exit "$1"; }
@@ -36,6 +36,7 @@ Uso: sudo install.sh --enrollment-id ID --broker-url https://HOST [opciones]
   --auto-connect N   0..1440 (AXIS_AUTO_CONNECT, por defecto 1)
   --health-port P    puerto del piloto health (AXIS_HEALTH_PORT, por defecto 8000)
   --skip-install     no instala ni actualiza el cliente
+  --broker-ca F      CA privada del broker (AXIS_BROKER_CA), PEM
   --phrase-file F    contrato v2: archivo numerado 1:valor … 6:valor, 0600 de root;
                      se borra al consumir el enrolamiento salvo --keep-phrase-file
 EOF
@@ -56,6 +57,7 @@ load_env_file() {
       AXIS_NODE_ROLE) ROLE="$value" ;;
       AXIS_AUTO_CONNECT) AUTO_CONNECT="$value" ;;
       AXIS_HEALTH_PORT) HEALTH_PORT="$value" ;;
+      AXIS_BROKER_CA) BROKER_CA="$value" ;;
       *) die 2 "clave no admitida en $file: $key (el archivo no lleva secretos)" ;;
     esac
   done < "$file"
@@ -74,6 +76,7 @@ parse_args() {
       --health-port) HEALTH_PORT="${2:?}"; shift 2 ;;
       --skip-install) SKIP_INSTALL=1; shift ;;
       --phrase-file) PHRASE_FILE="${2:?}"; shift 2 ;;
+      --broker-ca) BROKER_CA="${2:?}"; shift 2 ;;
       --keep-phrase-file) KEEP_PHRASE_FILE=1; shift ;;
       -h|--help) usage ;;
       *) log "argumento desconocido: $1"; usage ;;
@@ -170,6 +173,7 @@ main() {
   CREDENTIALS_WRITTEN=1
   local phrase_args=()
   [[ -n "$PHRASE_FILE" ]] && phrase_args=(--phrase-file "$PHRASE_FILE")
+  [[ -n "$BROKER_CA" ]] && phrase_args+=(--ca-file "$BROKER_CA")
   "$VENV/bin/python" -I "$CLIENT_DIR/axis_enroll.py" enroll --mdm-path "$MDM_PATH" --team "$TEAM" \
     --auto-connect "$AUTO_CONNECT" --enrollment-id "$ENROLLMENT_ID" --broker-url "$BROKER_URL" \
     "${phrase_args[@]}" >/dev/null

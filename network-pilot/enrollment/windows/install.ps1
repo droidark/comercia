@@ -31,6 +31,8 @@ param(
   # Contrato v2: archivo numerado 1:valor … 6:valor con ACL solo de Administradores
   # y SYSTEM. Se borra al consumir el enrolamiento salvo -KeepPhraseFile.
   [string]$PhraseFile,
+  # CA privada que firmó el certificado del broker (PEM).
+  [string]$BrokerCa,
   [switch]$KeepPhraseFile,
   [switch]$SkipInstall
 )
@@ -67,6 +69,7 @@ function Read-EnvFile([string]$Path) {
       'AXIS_NODE_ROLE'     { if (-not $script:Role)         { $script:Role = $value } }
       'AXIS_AUTO_CONNECT'  { $script:AutoConnect = [int]$value }
       'AXIS_HEALTH_PORT'   { $script:HealthPort = [int]$value }
+      'AXIS_BROKER_CA'     { if (-not $script:BrokerCa) { $script:BrokerCa = $value } }
       default { Exit-Enroll 2 "clave no admitida en ${Path}: $key (el archivo no lleva secretos)" }
     }
   }
@@ -179,6 +182,7 @@ try {
   $script:CredentialsWritten = $true
   $phraseArgs = @()
   if ($PhraseFile) { $phraseArgs = @('--phrase-file', $PhraseFile) }
+  if ($BrokerCa) { $phraseArgs += @('--ca-file', $BrokerCa) }
   & $VenvPy -I $ClientPy enroll --mdm-path $MdmPath --team $Team --auto-connect "$AutoConnect" `
       --enrollment-id $EnrollmentId --broker-url $BrokerUrl --tmp-dir $StageDir @phraseArgs | Out-Null
   $code = $LASTEXITCODE

@@ -29,6 +29,7 @@ import hmac
 import json
 import os
 import re
+import ssl
 import sys
 import tempfile
 import unicodedata
@@ -176,13 +177,18 @@ def check_broker_url(url: str) -> str:
     return url.rstrip("/")
 
 
+_CA_FILE: str | None = None  # CA privada del broker (fijada con --ca-file)
+
+
 def _post(url: str, body: dict, timeout: float) -> dict:
     data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(
         url, data=data, method="POST",
         headers={"Content-Type": "application/json", "Accept": "application/json"},
     )
-    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler())
+    context = ssl.create_default_context(cafile=_CA_FILE) if _CA_FILE else ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
     try:
         with opener.open(request, timeout=timeout) as response:
             return json.loads(response.read(64 * 1024).decode("utf-8"))
@@ -279,6 +285,11 @@ def cmd_enroll(args: argparse.Namespace) -> int:
     if not ENROLLMENT_ID_RE.match(args.enrollment_id):
         raise EnrollError("enrollment_id inválido", EXIT_USAGE)
     broker = check_broker_url(args.broker_url)
+    global _CA_FILE
+    if args.ca_file:
+        if not os.path.isfile(args.ca_file):
+            raise EnrollError("no existe el archivo de la CA del broker", EXIT_USAGE)
+        _CA_FILE = args.ca_file
     phrase, scheme = _read_phrase(args.phrase_file)
     credentials = redeem(broker, args.enrollment_id, phrase, args.timeout, scheme)
     del phrase
@@ -307,6 +318,8 @@ def main(argv: list[str] | None = None) -> int:
     enroll.add_argument("--timeout", type=float, default=15.0)
     # Ruta (no valor) de un archivo numerado 1:…6: protegido; activa el contrato v2.
     enroll.add_argument("--phrase-file", default=None)
+    # CA privada que firmó el certificado del broker (solo se confía en ella además del sistema).
+    enroll.add_argument("--ca-file", default=None)
     enroll.set_defaults(func=cmd_enroll)
     strip = sub.add_parser("strip-credentials", parents=[common])
     strip.set_defaults(func=cmd_strip)

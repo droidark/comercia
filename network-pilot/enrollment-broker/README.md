@@ -43,6 +43,44 @@ El nodo enrola con `install.sh --phrase-file` o `install.ps1 -PhraseFile`, como 
 - **Solo HTTPS.** Se arranca con `python -m app.serve --cert … --key …`, que no arranca sin certificado. No hay `/docs` ni OpenAPI, y todas las respuestas llevan `Cache-Control: no-store`.
 - **Dependencias fijadas.** `requirements.txt` y `requirements-test.txt` usan las versiones de `pyproject.toml` con hashes (`pip --require-hashes`).
 
+## Despliegue en un nodo con Docker (0027)
+
+```bash
+network-pilot/enrollment-broker/deploy/deploy-local.sh --data ~/axis-enrollment \
+  --san IP:<IP-LAN-del-nodo>,DNS:<alias> [--port 8443]
+```
+
+El script es idempotente. Hace lo siguiente:
+
+- **CA privada del piloto:** EC P-256, válida 1 año. Su certificado `tls/ca.pem` es **público** y se entrega a los nodos.
+- **Certificado del broker:** 90 días, con los SAN indicados.
+- **`broker.env`:** master key y token de admin, aleatorios.
+- **`tokens.json`:** todos estos archivos quedan `0600` dentro de una carpeta `0700`.
+- **Contenedor `axis-enrollment-broker`:**
+  - `--read-only` y `--cap-drop ALL`;
+  - `no-new-privileges`, sin root;
+  - `--restart unless-stopped`.
+- **Verificación:** comprueba `/health/ready` por HTTPS contra la CA.
+
+No imprime secretos: solo la huella SHA-256 de la CA y el health.
+
+En WSL con `networkingMode=mirrored` hace falta una regla de entrada **Hyper-V** para TCP 8443, limitada a la LAN, igual que la regla `AxisNode8750`.
+
+```powershell
+$v = (Get-NetFirewallHyperVRule -Name AxisNode8750).VMCreatorId
+New-NetFirewallHyperVRule -Name AxisEnroll8443Lan -DisplayName 'Axis Enrollment broker 8443 (LAN)' -Direction Inbound `
+  -VMCreatorId $v -Protocol TCP -LocalPorts 8443 -RemoteAddresses <LAN>/24 -Action Allow
+```
+
+**Importar una frase v2 dentro del contenedor.** El archivo debe estar en `--data`:
+
+```bash
+docker exec axis-enrollment-broker python -m app.admin import --phrase-file /srv/axis/<archivo>.env \
+  --node-id <alias> --role <rol> --service-token-ref <ref>
+```
+
+**El nodo fija la CA del broker:** `install.sh --broker-ca ca.pem`, `install.ps1 -BrokerCa ca.pem`, o `AXIS_BROKER_CA` en `enrollment.env`. Con CA fijada, el cliente solo confía en esa CA.
+
 ## Configuración
 
 ```bash

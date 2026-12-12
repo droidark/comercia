@@ -122,7 +122,9 @@ Los valores pueden tener mayúsculas, dígitos y símbolos. Se normalizan con NF
 
    El script se niega a seguir en dos casos: si en Linux el archivo no es `0600` de root, o si en Windows lo pueden leer Everyone, Users o Authenticated Users.
 
-3. **Al consumirse la solicitud, el script borra el archivo.** Con `shred` en Linux; en Windows con `Remove-Item`. Para conservarlo, usa `--keep-phrase-file` o `-KeepPhraseFile`.
+3. **Fija la CA del broker.** El broker del piloto usa una CA privada: pasa su `ca.pem` con `--broker-ca`, `-BrokerCa` o `AXIS_BROKER_CA`. La huella SHA-256 se publica en el PR #17; compárala antes de usar el archivo.
+
+4. **Al consumirse la solicitud, el script borra el archivo.** Con `shred` en Linux; en Windows con `Remove-Item`. Para conservarlo, usa `--keep-phrase-file` o `-KeepPhraseFile`.
 
 Si otro nodo usa los mismos valores, por ejemplo una copia en el `.env` de droidark, el admin tiene que crearle **su propia** solicitud, con otro `enrollment_id` y otro `token_ref`. Cada solicitud se consume una sola vez.
 
